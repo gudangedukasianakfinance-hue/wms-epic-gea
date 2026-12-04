@@ -5,22 +5,23 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="WMS Terpadu - Pusat Laporan PDF Resmi CV EPIC & PT GEA">
   <title>Gudang CV EPIC · Pusat Laporan</title>
-  <link rel="icon" type="image/png" href="assets/favicon-anemone.png?v=20261125-audit">
-  <link rel="apple-touch-icon" href="assets/icon-anemone-192.png?v=20261125-audit">
-  <link rel="manifest" href="manifest.json?v=20261125-audit">
+  <link rel="icon" type="image/png" href="assets/favicon-anemone.png?v=20261204-laporan-arsip">
+  <link rel="apple-touch-icon" href="assets/icon-anemone-192.png?v=20261204-laporan-arsip">
+  <link rel="manifest" href="manifest.json?v=20261204-laporan-arsip">
   <title>Gudang CV EPIC · Pusat Laporan</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/base.css?v=20261125-audit">
-  <link rel="stylesheet" href="css/styles.css?v=20261125-audit">
-  <link rel="stylesheet" href="css/theme-epic.css?v=20261125-audit">
-  <link rel="stylesheet" href="css/theme-gea.css?v=20261125-audit">
-  <script src="js/theme.js?v=20261125-audit"></script>
-  <script src="js/config.js?v=20261125-audit"></script>
-  <script src="js/core-router.js?v=20261125-audit"></script>
-  <script src="js/auth.js?v=20261125-audit"></script>
-  <script src="js/laporan.js?v=20261125-authfix"></script>
+  <link rel="stylesheet" href="css/base.css?v=20261204-laporan-arsip">
+  <link rel="stylesheet" href="css/styles.css?v=20261204-laporan-arsip">
+  <link rel="stylesheet" href="css/theme-epic.css?v=20261204-laporan-arsip">
+  <link rel="stylesheet" href="css/theme-gea.css?v=20261204-laporan-arsip">
+  <script src="js/theme.js?v=20261204-laporan-arsip"></script>
+  <script src="js/config.js?v=20261204-laporan-arsip"></script>
+  <script src="js/api.js?v=20261204-laporan-arsip"></script>
+  <script src="js/core-router.js?v=20261204-laporan-arsip"></script>
+  <script src="js/auth.js?v=20261204-laporan-arsip"></script>
+  <script src="js/laporan.js?v=20261204-laporan-arsip"></script>
   <style>
     /* ==========================================================================
        Halaman Lapar/Pusat Laporan — Overrides & Print Styles
@@ -358,10 +359,10 @@
               <span class="laporan-filter__label">Pilih Periode</span>
               <select class="laporan-filter__input" id="laporan-periode" onchange="WMS.laporan.tampilkanPratinjau()">
                 <option value="active">Bulan Berjalan (Aktif)</option>
-                <!-- Opsi akan diisi oleh JavaScript via ARCHIVE_LIST endpoint -->
+                <!-- Opsi arsip akan diisi oleh JavaScript via ARCHIVE_LIST endpoint -->
               </select>
             </div>
-            <small style="font-size: 10px; color: var(--text-faint);">Memuat daftar arsip dari backend...</small>
+            <small id="laporan-periode-status" style="font-size: 10px; color: var(--text-faint);">Memuat daftar arsip dari backend...</small>
           </div>
 
           <!-- Jenis Laporan Section -->
@@ -408,6 +409,8 @@
 
         <!-- Preview Area -->
         <section class="laporan-preview" id="laporan-preview">
+          <div id="laporan-mode-banner" class="no-print" style="display: none;" aria-live="polite"></div>
+
           <div class="laporan-preview__header" id="laporan-preview-header">
             <!-- Akan diisi oleh JS -->
           </div>
@@ -430,6 +433,8 @@
               </tbody>
             </table>
           </div>
+
+          <div class="laporan-ttd" id="laporan-ttd-preview" aria-live="polite"></div>
         </section>
       </main>
     </div>
@@ -453,7 +458,7 @@
           </div>
           <div style="margin-bottom: 12px;">
             <span>Kota/Tanggal</span>
-            <input type="text" class="laporan-filter__input" id="ttd-pengaju-kotatgl" value="Denpasar, 25 November 2026">
+            <input type="text" class="laporan-filter__input" id="ttd-pengaju-kotatgl" value="" placeholder="Denpasar, 4 Desember 2026">
           </div>
           <div>
             <span>Upload TTD PNG (opsional)</span>
@@ -473,7 +478,7 @@
           </div>
           <div style="margin-bottom: 12px;">
             <span>Kota/Tanggal</span>
-            <input type="text" class="laporan-filter__input" id="ttd-hod-kotatgl" value="Denpasar, 25 November 2026">
+            <input type="text" class="laporan-filter__input" id="ttd-hod-kotatgl" value="" placeholder="Denpasar, 4 Desember 2026">
           </div>
           <div>
             <span>Upload TTD PNG (opsional)</span>

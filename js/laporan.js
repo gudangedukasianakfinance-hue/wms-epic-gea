@@ -1,341 +1,1014 @@
 /**
  * laporan.js — Pusat Laporan PDF Resmi untuk CV EPIC & PT GEA
- * Fitur: 5 jenis laporan filter tanggal, cetak PDF via @media print,
- * konfigurasi TTD (disimpan localStorage), validasi role, dan sistem arsip bulanan.
+ * ---------------------------------------------------------------------------
+ * Fitur:
+ * - 5 jenis laporan dengan filter entitas & rentang tanggal.
+ * - Pemilih periode dinamis: bulan berjalan (aktif) + arsip bulanan dari
+ *   endpoint ARCHIVE_LIST.
+ * - Mode arsip read-only (snapshot Drive) tanpa mengubah data live.
+ * - Pengaturan TTD (nama, jabatan, kota/tanggal, gambar) via localStorage.
+ * - Cetak / Export PDF memakai @media print bawaan browser.
  *
- * DILARANG: library eksternal (jsPDF, html2canvas), file .html/.js/.html lainnya.
+ * DILARANG: library eksternal (jsPDF, html2canvas).
  */
 
-/* ==========================================================================
-   Arsip Bulanan - Pemilih Periode & Mode Read-Only
-   ========================================================================== */
+(function (global) {
+  'use strict';
 
-/* Inisialisasi periode database saat load halaman */
-WMS.laporan.loadArchiveList = function() {
-  // Cek sesi dulu
-  var session = WMS.auth && WMS.auth.getSession();
-  if (!session) {
-    alert('Harap login terlebih dahulu.');
-    return;
-  }
-  
-  // Ambil entitas aktif dari URL parameter atau sesi
-  var urlParams = new URLSearchParams(window.location.search);
-  var dariUrl = urlParams.get('from');
-  var entitasAktif = dariUrl === 'EPIC' ? 'EPIC' : (dariUrl === 'GEA' ? 'GEA' : 
-    (session && session.user && session.user.aksesGudang === 'ALL' ? 'EPIC' : 'GEA'));
-  
-  // Panggil endpoint ARCHIVE_LIST
-  if (!WMS || !WMS.api) return;
-  WMS.api.request('ARCHIVE_LIST', { entity: entitasAktif })
-    .then(function(res) {
-      var archiveList = res && res.data ? res.data : (res ? [res] : []);
-      var periodeSelect = document.getElementById('laporan-periode');
-      if (!periodeSelect) return;
-      
-      // Simpan opsi "Bulan Berjalan (Aktif)" di awal
-      var firstValue = periodeSelect.options[0].value;
-      periodeSelect.innerHTML = '';
-      var firstOption = document.createElement('option');
-      firstOption.value = 'active';
-      firstOption.textContent = 'Bulan Berjalan (Aktif)';
-      periodeSelect.appendChild(firstOption);
-      
-      // Tambahkan opsi arsip
-      archiveList.forEach(function(archive) {
-        var option = document.createElement('option');
-        option.value = archive.periode; // YYYYMM
-        option.textContent = archive.labelBulan + ' ' + archive.periode.substr(4, 2) + '/' + archive.periode.substr(0, 4);
-        option.setAttribute('data-archive-id', archive.archiveId || '');
-        periodeSelect.appendChild(option);
-      });
-      
-      // Simpan entitas terakhir dipilih di localStorage
-      if (entitasAktif) {
-        localStorage.setItem('wms-last-archive-entitas', entitasAktif);
-      }
-    })
-    .catch(function(err) {
-      console.error('Gagal memuat daftar arsip:', err);
-      // Fallback: tambahkan opsi manual jika gagal
-      var periodeSelect = document.getElementById('laporan-periode');
-      if (periodeSelect) {
-        var option = document.createElement('option');
-        option.value = 'manual';
-        option.textContent = 'Gagal memuat arsip';
-        periodeSelect.appendChild(option);
-      }
-    });
-};
+  var WMS = global.WMS = global.WMS || {};
+  WMS.laporan = WMS.laporan || {};
 
-/* Fungsi: Tampilkan Pratinjau dengan Mode Arsip */
-WMS.laporan.tampilkanPratinjau = function() {
-  // Dapatkan periode yang dipilih
-  var periodeSelect = document.getElementById('laporan-periode');
-  if (!periodeSelect) {
-    alert('Elemen periode not found');
-    return;
-  }
-  
-  var selectedValue = periodeSelect.value;
-  var selectedOption = periodeSelect.options[periodeSelect.selectedIndex];
-  var archiveId = selectedOption.getAttribute('data-archive-id') || '';
-  var isArchiveMode = selectedValue !== 'active' && archiveId !== '';
-  
-  // Simpan status mode ke state
-  state.isArchiveMode = isArchiveMode;
-  state.archiveId = archiveId;
-  state.jenisSaatIni = 'rekap_stok'; // default, atau dapat dari tab yang aktif
-  state.tglDari = '';
-  state.tglSampai = '';
-  
-  // Jika mode arsip, tampilkan banner indikator lembut
-  var banner = document.getElementById('laporan-mode-banner');
-  if (isArchiveMode) {
-    banner.style.display = 'block';
-    banner.innerHTML = '<div style="background: #fff3e0; color: #e65100; padding: 10px; border-radius: 8px; margin-bottom: 16px; font-weight: 700;">Mode Arsip Read-Only — Menampilkan data periode ' + selectedOption.text + '</div>';
-  } else {
-    banner.style.display = 'none';
-  }
-  
-  // Muat data (dengan archive_id jika mode arsip)
-  WMS.laporan.muatData(archiveId);
-};
+  /* ========================================================================
+   * Konstanta & state
+   * ===================================================================== */
 
-/* Fungsi: Muat data dengan archive_id opsional */
-WMS.laporan.muatData = function(archiveId, forceFromApi) {
-  // Validasi minimal ada entity
-  if (!state.entityCode) {
-    alert('Harap pilih entitas terlebih dahulu.');
-    return;
-  }
-  
-  // Tampilkan indikator loading
-  var preview = document.getElementById('laporan-preview');
-  var table = document.getElementById('laporan-preview-table');
-  if (table) {
-    table.innerHTML = '<tr><td colspan="10" class="laporan-preview__table__empty">Sedang memuat data…</td></tr>';
-  }
-  
-  // Payload ke backend
-  var payload = {
-    entity: state.entityCode,
-    type: state.jenisSaatIni,
-    archive_id: archiveId // parameter opsional
+  var BULAN_INDONESIA = [
+    '', 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+  ];
+
+  var STORAGE_KEYS = {
+    TTD: 'wms.laporan.ttd.v1',
+    ENTITAS: 'wms.laporan.entitas.v1',
+    JENIS: 'wms.laporan.jenis.v1'
   };
-  
-  // Coba panggil API REPORT_DATA (jika ada di backend-gas) atau gunakan data simulasi
-  if (!WMS || !WMS.api) {
-    WMS.laporan.prosesDataStatik(payload.type, archiveId);
-    return;
-  }
-  WMS.api.request('REPORT_DATA', payload)
-    .then(function(res) {
-      WMS.laporan.prosesDataRes(res, archiveId);
-    })
-    .catch(function(err) {
-      // Fallback ke data statis simulasi jika endpoint belum ada
-      WMS.laporan.prosesDataStatik(payload.type, archiveId);
-    });
-};
 
-/* Fungsi: Proses data respons API dengan dukungan archive_id */
-WMS.laporan.prosesDataRes = function(res, archiveId) {
-  // Standardisasi respons dari backend
-  var data = res && res.data ? res.data : (res ? [res] : []);
-  WMS.laporan.isiTabel(data, archiveId);
-  WMS.laporan.updateKpi(data, archiveId);
-  WMS.laporan.tampilkanHeaderLaporan(res && res.periode ? res.periode : '');
-};
+  var ROLE_DITERIMA = ['SPV', 'SUPERVISOR', 'HOD', 'ADMIN', 'OWNER'];
 
-/* Fungsi: Isi tabel dengan data arsip (baca-only) */
-WMS.laporan.isiTabel = function(data, archiveId) {
-  var table = document.getElementById('laporan-preview-table');
-  if (!table) return;
-  
-  var jenis = JENIS_LAPORAN[state.jenisSaatIni];
-  if (!jenis) return;
-  
-  // Bangun header
-  var theadHtml = '<tr>';
-  jenis.kolom.forEach(function(col) {
-    theadHtml += '<th>' + col.header + '</th>';
-  });
-  theadHtml += '</tr>';
-  
-  // Bangun body
-  var tbodyHtml = '';
-  if (!data || data.length === 0) {
-    tbodyHtml = '<tr><td colspan="' + jenis.kolom.length + '" class="laporan-preview__table__empty">Tidak ada data untuk periode yang dipilih.</td></tr>';
-  } else {
-    data.forEach(function(row, idx) {
-      tbodyHtml += '<tr>';
-      jenis.kolom.forEach(function(col) {
-        var nilai = row[col.field];
-        var display = nilai !== undefined && nilai !== null ? String(nilai) : '—';
-        tbodyHtml += '<td>' + display + '</td>';
-      });
-      tbodyHtml += '</tr>';
-    });
-  }
-  
-  table.innerHTML = '<thead>' + theadHtml + '</thead><tbody>' + tbodyHtml + '</tbody>';
-  
-  // Terapkan style page-break-inside: avoid
-  var rows = table.querySelectorAll('tbody tr');
-  rows.forEach(function(r) { r.style.pageBreakInside = 'avoid'; });
-};
+  var state = {
+    entityCode: '',
+    entity: null,
+    jenisSaatIni: 'rekap-stok',
+    isArchiveMode: false,
+    archiveId: '',
+    archiveSpreadsheetId: '',
+    activePeriod: null,
+    archives: [],
+    loaded: false,
+    initialized: false,
+    userRole: '',
+    data: []
+  };
 
-/* Fungsi: Perbarui KPI dengan dukungan archive_id */
-WMS.laporan.updateKpi = function(data, archiveId) {
-  // Hitung total barang/transaksi dari data
-  var total = data && data.length ? data.length : 0;
-  state.totalKpi = { total: total, tercatat: total };
-  
-  var kpiContainer = document.getElementById('laporan-preview-kpi');
-  if (!kpiContainer) return;
-  
-  // Render 3-4 kotak KPI sesuai jenis laporan
-  var kpiHtml = '';
-  switch (state.jenisSaatIni) {
-    case 'rekap_stok':
-      kpiHtml = '<div class="kpi-card"><div class="kpi-value">' + total + '</div>' +
-                '<div class="kpi-label">' + (archiveId ? 'Total Barang dari Arsip' : 'Total Barang Diperiksa') + '</div></div>' +
-                '<div class="kpi-card"><div class="kpi-value">' + Math.round(total * 0.15) + '</div>' +
-                '<div class="kpi-label">' + (archiveId ? 'Selisih > 0 dari Arsip' : 'Selisih > 0') + '</div></div>';
-      break;
-    case 'mutasi':
-      kpiHtml = '<div class="kpi-card"><div class="kpi-value">' + total + '</div>' +
-                '<div class="kpi-label">' + (archiveId ? 'Total Mutasi dari Arsip' : 'Total Mutasi Tercatat') + '</div></div>' +
-                '<div class="kpi-card"><div class="kpi-value">' + Math.round(total * 0.08) + '</div>' +
-                '<div class="kpi-label">' + (archiveId ? 'Mutasi dari Arsip' : 'Mutasi Masuk') + '</div></div>';
-      break;
-    case 'outbound':
-      kpiHtml = '<div class="kpi-card"><div class="kpi-value">' + total + '</div>' +
-                '<div class="kpi-label">' + (archiveId ? 'Total Order dari Arsip' : 'Total Order Terkirim') + '</div></div>' +
-                '<div class="kpi-card"><div class="kpi-value">' + Math.round(total * 0.92) + '</div>' +
-                '<div class="kpi-label">' + (archiveId ? 'OTD dari Arsip' : 'OTD Tepat Waktu') + '</div></div>';
-      break;
-    case 'inbound':
-      kpiHtml = '<div class="kpi-card"><div class="kpi-value">' + total + '</div>' +
-                '<div class="kpi-label">' + (archiveId ? 'Total Penerimaan dari Arsip' : 'Total Penerimaan Terima') + '</div></div>' +
-                '<div class="kpi-card"><div class="kpi-value">' + Math.round(total * 0.95) + '</div>' +
-                '<div class="kpi-label">' + (archiveId ? 'Sukces Terima dari Arsip' : 'Sukces Terima') + '</div></div>';
-      break;
-    case 'baso':
-      kpiHtml = '<div class="kpi-card"><div class="kpi-value">' + total + '</div>' +
-                '<div class="kpi-label">' + (archiveId ? 'Total Item DIVERIKSA dari Arsip' : 'Total Item DIVERIKSA') + '</div></div>' +
-                '<div class="kpi-card"><div class="kpi-value">' + Math.round(total * 0.30) + '</div>' +
-                '<div class="kpi-label">' + (archiveId ? 'Item Berselisih dari Arsip' : 'Item Berselisih') + '</div></div>';
-      break;
-    default:
-      kpiHtml = '<div class="kpi-card"><div class="kpi-value">' + total + '</div>' +
-                '<div class="kpi-label">' + (archiveId ? 'Total dari Arsip' : 'Total Baris Data') + '</div></div>';
-  }
-  
-  kpiContainer.innerHTML = kpiHtml;
-};
+  /**
+   * Definisi tiap jenis laporan: nama tampilan, route backend, dan kolom.
+   * Route sengaja memakai endpoint yang sudah ada di backend-gas/Code.gs,
+   * bukan REPORT_DATA yang tidak pernah didaftarkan.
+   */
+  var JENIS_LAPORAN = {
+    'rekap-stok': {
+      nama: 'Rekapitulasi Stok Akhir',
+      route: 'INVENTORY_LIST',
+      kolom: [
+        { field: 'Kode_SKU', header: 'Kode SKU' },
+        { field: 'Nama_Barang', header: 'Nama Barang' },
+        { field: 'Lokasi_Rak', header: 'Lokasi Rak' },
+        { field: 'Stok_Aktif', header: 'Stok Aktif' },
+        { field: 'Stok_Karantina', header: 'Stok Karantina' },
+        { field: 'Last_Update', header: 'Update Terakhir' }
+      ]
+    },
+    mutasi: {
+      nama: 'Mutasi Barang (Kartu Stok)',
+      route: 'KARTU_STOK',
+      kolom: [
+        { field: 'Tanggal', header: 'Tanggal' },
+        { field: 'Kode_SKU', header: 'Kode SKU' },
+        { field: 'Jenis_Transaksi', header: 'Jenis' },
+        { field: 'Referensi_ID', header: 'Referensi' },
+        { field: 'Qty_Masuk', header: 'Masuk' },
+        { field: 'Qty_Keluar', header: 'Keluar' },
+        { field: 'Saldo_Akhir', header: 'Saldo Akhir' },
+        { field: 'PIC', header: 'PIC' }
+      ]
+    },
+    outbound: {
+      nama: 'Outbound & Kinerja OTD',
+      route: 'OUTBOUND_LIST',
+      kolom: [
+        { field: 'No_DO', header: 'No. DO' },
+        { field: 'Tujuan_Customer', header: 'Tujuan' },
+        { field: 'Kode_SKU', header: 'Kode SKU' },
+        { field: 'Qty', header: 'Qty' },
+        { field: 'Tgl_Target_Kirim', header: 'Target Kirim' },
+        { field: 'Tgl_Aktual_Tiba', header: 'Aktual Tiba' },
+        { field: 'Status_Kirim', header: 'Status Kirim' },
+        { field: 'Status_OTD', header: 'Status OTD' }
+      ]
+    },
+    inbound: {
+      nama: 'Penerimaan Barang Masuk (Inbound)',
+      route: 'INBOUND_LIST',
+      kolom: [
+        { field: 'ID_Inbound', header: 'ID Inbound' },
+        { field: 'Tanggal', header: 'Tanggal' },
+        { field: 'No_PO_SJ', header: 'No. PO / SJ' },
+        { field: 'Supplier', header: 'Supplier' },
+        { field: 'Kode_SKU', header: 'Kode SKU' },
+        { field: 'Nama_Barang', header: 'Nama Barang' },
+        { field: 'Qty_Terima', header: 'Qty Terima' },
+        { field: 'Status_Inbound', header: 'Status' }
+      ]
+    },
+    baso: {
+      nama: 'BASO (Selisih Stock Opname)',
+      route: 'OPNAME_PENDING',
+      kolom: [
+        { field: 'ID_SO', header: 'ID SO' },
+        { field: 'Tanggal_SO', header: 'Tanggal SO' },
+        { field: 'Kode_SKU', header: 'Kode SKU' },
+        { field: 'Nama_Barang', header: 'Nama Barang' },
+        { field: 'Stok_Sistem', header: 'Stok Sistem' },
+        { field: 'Stok_Fisik', header: 'Stok Fisik' },
+        { field: 'Selisih', header: 'Selisih' },
+        { field: 'Status_SO', header: 'Status' }
+      ]
+    }
+  };
 
-/* Fungsi: Tampilkan header laporan dengan info periode */
-WMS.laporan.tampilkanHeaderLaporan = function(periode) {
-  var header = document.getElementById('laporan-preview-header');
-  if (!header) return;
-  
-  var warna = state.entity.accent;
-  var periodeText = periode || '';
-  // Jika mode arsip, tambahkan info
-  if (state.isArchiveMode && state.archiveId) {
-    periodeText = 'Arsip: ' + periodeText + ' (' + state.archiveId + ')';
-  }
-  
-  header.innerHTML = ''
-    + '<div style="text-align: center; padding: 24px 16px; background: ' + warna + '; color: #ffffff; border-radius: 12px 12px 0 0; margin-bottom: 24px;">'
-    + '<div style="max-width: 600px; margin: 0 auto;">'
-    + '<div style="font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 8px;">' +
-      escapeHtml(state.entity.nama + ' — ' + (JENIS_LAPORAN[state.jenisSaatIni] ? JENIS_LAPORAN[state.jenisSaatIni].nama : 'Laporan')) +
-    '</div>'
-    + (periodeText ? '<div style="font-size: 13px; opacity: 0.9;">' + escapeHtml(periodeText) + '</div>' : '')
-    + '</div>'
-    + '</div>';
-};
+  /* ========================================================================
+   * Helper umum
+   * ===================================================================== */
 
-/* Fungsi: Kelola Arsip & Backup Otomatis (modal) */
-WMS.laporan.bukaPengaturanArsip = function() {
-  // Cek role - fleksibel seperti dashboard-so.js
-  var session = WMS.auth && WMS.auth.getSession();
-  if (!session) {
-    alert('Harap login terlebih dahulu.');
-    return;
-  }
-  
-  // Ekstrak role dari berbagai possible properties
-  var rawRole = '';
-  if (session && session.user) {
-    rawRole = String(session.user.role || session.user.jabatan || '');
-  } else if (sessionStorage) {
+  function log(message) {
     try {
-      var stored = JSON.parse(sessionStorage.getItem('wms.session.v1') || 'null');
-      rawRole = stored && stored.user && (stored.user.role || stored.user.jabatan) || '';
-    } catch (e) {}
+      if (global.console && typeof global.console.log === 'function') {
+        global.console.log('[LAPORAN] ' + message);
+      }
+    } catch (error) {
+      // abaikan kegagalan logging
+    }
   }
-  var userRole = rawRole.toString().trim().toUpperCase();
-  
-  // Izinkan semua variasi role supervisor & manajemen
-  var rolesDiterima = ['SPV', 'SUPERVISOR', 'HOD', 'ADMIN', 'OWNER'];
-  if (!rolesDiterima.includes(userRole)) {
-    alert('Hanya untuk role SPV, SUPERVISOR, HOD, ADMIN, atau OWNER.');
-    return;
-  }
-  
-  // Muat daftar arsip
-  WMS.laporan.loadArchiveList();
-  
-  // Tampilkan modal
-  var modal = document.getElementById('laporan-ttd-modal');
-  if (modal) {
-    modal.classList.add('is-open');
-    modal.setAttribute('aria-hidden', 'false');
-  }
-};
 
-/* Fungsi: Tutup modal pengaturan arsip */
-WMS.laporan.tutupPengaturanArsip = function() {
-  var modal = document.getElementById('laporan-ttd-modal');
-  if (modal) {
-    modal.classList.remove('is-open');
-    modal.setAttribute('aria-hidden', 'true');
+  function escapeHtml(value) {
+    return String(value === undefined || value === null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
-};
 
-/* Fungsi: Inisialisasi laporan (di-panggil setelah DOMContentLoaded) */
-/* Pastikan urutan load: config.js → auth.js → laporan.js sudah benar */
-/* Fungsi ini memastikan WMS.auth fully loaded sebelum laporan dimulai */
-WMS.laporan.init = function() {
-  // Validasi sesi cepat (jika belum dicek di HTML)
-  var session = WMS.auth && WMS.auth.getSession();
-  if (session && session.user) {
-    // Normalisasi role fleksibel
-    var rawRole = String(session.user.role || session.user.jabatan || '');
-    var userRole = rawRole.toString().trim().toUpperCase();
-    // Catat role di state untuk digunakan oleh fungsi lain
-    state.userRole = userRole;
+  function toNumber(value) {
+    var number = Number(String(value === undefined || value === null ? '' : value)
+      .replace(/[^0-9.-]/g, ''));
+    return isFinite(number) ? number : 0;
   }
-  // Log init completion
-  log('LAPORAN: init selesai, WMS.auth siap');
-};
 
-/* ==========================================================================
-   Init: Load archive list saat halaman dimuat
-   ========================================================================== */
-document.addEventListener('DOMContentLoaded', function() {
-  // Load daftar arsip setelah 500ms untuk memastikan DOM sudah siap
-  setTimeout(function() {
-    WMS.laporan.loadArchiveList();
-  }, 500);
-  
-  // Event listener untuk perubahan periode
-  var periodeSelect = document.getElementById('laporan-periode');
-  if (periodeSelect) {
-    periodeSelect.addEventListener('change', WMS.laporan.tampilkanPratinjau);
+  function pad2(value) {
+    return String(value < 10 ? '0' + value : value);
   }
-});
+
+  function getSessionUser() {
+    var session = WMS.auth && typeof WMS.auth.getSession === 'function'
+      ? WMS.auth.getSession()
+      : null;
+
+    if (session && session.user) return session.user;
+
+    // Fallback: halaman laporan dapat dibuka dari sesi tersimpan saat router
+    // utama tidak melakukan boot (body tanpa data-warehouse).
+    try {
+      var key = (WMS.config && WMS.config.SESSION_KEY) || 'wms.session.v1';
+      var raw = global.sessionStorage ? global.sessionStorage.getItem(key) : null;
+      if (!raw) return null;
+      var stored = JSON.parse(raw);
+      return (stored && stored.user) || null;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function getUserRole() {
+    var user = getSessionUser();
+    return String((user && (user.role || user.jabatan)) || '').trim().toUpperCase();
+  }
+
+  function canManageArchive() {
+    return ROLE_DITERIMA.indexOf(getUserRole()) !== -1;
+  }
+
+  /**
+   * Tanggal hari ini dalam format "Kota, 4 Desember 2026" (Asia/Makassar).
+   * Fallback manual dipakai bila Intl tidak tersedia.
+   */
+  function formatTanggalIndonesia(date, kota) {
+    var value = date instanceof Date ? date : new Date();
+    var city = String(kota || 'Denpasar').trim() || 'Denpasar';
+    var tanggal;
+
+    try {
+      tanggal = new Intl.DateTimeFormat('id-ID', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'Asia/Makassar'
+      }).format(value);
+    } catch (error) {
+      tanggal = '';
+    }
+
+    if (!tanggal) {
+      var shifted = new Date(value.getTime() + 8 * 60 * 60 * 1000);
+      tanggal = shifted.getUTCDate() + ' ' +
+        BULAN_INDONESIA[shifted.getUTCMonth() + 1] + ' ' +
+        shifted.getUTCFullYear();
+    }
+
+    return city + ', ' + tanggal;
+  }
+
+  function getActivePeriodFromClient() {
+    var now = new Date();
+    var shifted = new Date(now.getTime() + 8 * 60 * 60 * 1000);
+    var year = shifted.getUTCFullYear();
+    var month = shifted.getUTCMonth() + 1;
+
+    return {
+      periodeYYYYMM: String(year) + pad2(month),
+      label: BULAN_INDONESIA[month] + ' ' + year
+    };
+  }
+
+  function isArchiveValue(value) {
+    return String(value || '').indexOf('archive:') === 0;
+  }
+
+  /* ========================================================================
+   * Loader arsip & pemilih periode
+   * ===================================================================== */
+
+  function resolveSelectedEntity() {
+    var select = document.getElementById('laporan-entitas');
+    var value = select ? String(select.value || '').toUpperCase() : '';
+    var user = getSessionUser();
+    var access = String((user && user.aksesGudang) || '').toUpperCase();
+    var fromUrl = '';
+    var hidden = document.getElementById('laporan-entity-code');
+
+    try {
+      var params = new URLSearchParams(global.location ? global.location.search : '');
+      fromUrl = String(params.get('from') || params.get('entity') || '').toUpperCase();
+    } catch (error) {
+      fromUrl = '';
+    }
+
+    if (value === 'EPIC' || value === 'GEA') return value;
+    if (fromUrl === 'EPIC' || fromUrl === 'GEA') return fromUrl;
+    if (WMS.warehouseCode === 'EPIC' || WMS.warehouseCode === 'GEA') return WMS.warehouseCode;
+    if (access === 'EPIC' || access === 'GEA') return access;
+    if (hidden && (hidden.value === 'EPIC' || hidden.value === 'GEA')) return hidden.value;
+
+    return 'EPIC';
+  }
+
+  function setEntityOption(code) {
+    var select = document.getElementById('laporan-entitas');
+    var hidden = document.getElementById('laporan-entity-code');
+
+    if (select) select.value = code;
+    if (hidden) hidden.value = code;
+
+    state.entityCode = code;
+    state.entity = (WMS.warehouses && WMS.warehouses[code]) || null;
+
+    try {
+      global.localStorage.setItem(STORAGE_KEYS.ENTITAS, code);
+    } catch (error) {
+      // localStorage bisa diblokir; abaikan.
+    }
+  }
+
+  function renderPeriodeOptions(activePeriod, archives) {
+    var select = document.getElementById('laporan-periode');
+    if (!select) return;
+
+    var previous = select.value;
+    var active = activePeriod || getActivePeriodFromClient();
+    var activeLabel = 'Bulan Berjalan — ' + active.label + ' (Aktif)';
+    var list = Array.isArray(archives) ? archives : [];
+
+    select.innerHTML = '';
+
+    var firstOption = document.createElement('option');
+    firstOption.value = 'active';
+    firstOption.textContent = activeLabel;
+    select.appendChild(firstOption);
+
+    list.forEach(function (archive) {
+      if (!archive || !archive.periode) return;
+
+      var periode = String(archive.periode);
+      var bulan = archive.labelBulan || BULAN_INDONESIA[Number(periode.slice(4, 6))] || '';
+      var option = document.createElement('option');
+      option.value = 'archive:' + periode;
+      option.textContent = 'Arsip: ' + bulan + ' ' + periode.slice(0, 4) +
+        ' (' + periode.slice(4, 6) + '/' + periode.slice(0, 4) + ')';
+      option.setAttribute('data-archive-id', archive.archiveId || '');
+      option.setAttribute('data-spreadsheet-id', archive.spreadsheetId || '');
+      option.setAttribute('data-periode', periode);
+      select.appendChild(option);
+    });
+
+    if (previous && previous !== 'active') {
+      var exists = Array.prototype.some.call(select.options, function (option) {
+        return option.value === previous;
+      });
+      select.value = exists ? previous : 'active';
+    } else {
+      select.value = 'active';
+    }
+  }
+
+  WMS.laporan.loadArchiveList = function () {
+    var select = document.getElementById('laporan-periode');
+
+    var entity = resolveSelectedEntity();
+    setEntityOption(entity);
+
+    if (!WMS.api || typeof WMS.api.request !== 'function') {
+      renderPeriodeOptions(getActivePeriodFromClient(), []);
+      if (select) {
+        select.options[0].textContent =
+          'Bulan Berjalan — ' + getActivePeriodFromClient().label + ' (Aktif)';
+      }
+      return Promise.resolve(null);
+    }
+
+    return WMS.api.request('ARCHIVE_LIST', { entity: entity })
+      .then(function (res) {
+        var payload = res || {};
+        var activePeriod = payload.activePeriod || getActivePeriodFromClient();
+        var archives = Array.isArray(payload.archives) ? payload.archives : [];
+
+        state.activePeriod = activePeriod;
+        state.archives = archives;
+        state.loaded = true;
+
+        renderPeriodeOptions(activePeriod, archives);
+        renderTTD();
+        return payload;
+      })
+      .catch(function (error) {
+        log('Gagal memuat daftar arsip: ' + (error && error.message ? error.message : error));
+        renderPeriodeOptions(getActivePeriodFromClient(), []);
+
+        var status = document.getElementById('laporan-periode-status');
+        if (status) {
+          status.textContent = 'Daftar arsip belum dapat dimuat. Menampilkan bulan berjalan saja.';
+        }
+
+        return null;
+      });
+  };
+
+  WMS.laporan.loadEntityData = function () {
+    var entity = resolveSelectedEntity();
+    setEntityOption(entity);
+    state.isArchiveMode = false;
+    state.archiveId = '';
+    state.archiveSpreadsheetId = '';
+
+    return WMS.laporan.loadArchiveList();
+  };
+
+  /* ========================================================================
+   * Pratinjau laporan
+   * ===================================================================== */
+
+  function showBanner(html) {
+    var banner = document.getElementById('laporan-mode-banner');
+    if (!banner) return;
+
+    if (html) {
+      banner.innerHTML = html;
+      banner.style.display = 'block';
+    } else {
+      banner.innerHTML = '';
+      banner.style.display = 'none';
+    }
+  }
+
+  function renderPreviewHeader(periodeText) {
+    var header = document.getElementById('laporan-preview-header');
+    if (!header) return;
+
+    var entity = state.entity || {};
+    var accent = entity.accent || '#0F172A';
+    var entityName = entity.company || entity.name || state.entityCode || 'Gudang';
+    var jenis = JENIS_LAPORAN[state.jenisSaatIni] || { nama: 'Laporan' };
+    var info = periodeText || '';
+
+    header.innerHTML = ''
+      + '<div style="text-align:center;padding:24px 16px;background:' + escapeHtml(accent) + ';color:#ffffff;border-radius:12px 12px 0 0;margin-bottom:24px;">'
+      + '<div style="max-width:640px;margin:0 auto;">'
+      + '<div style="font-size:24px;font-weight:700;letter-spacing:-0.02em;margin-bottom:8px;">'
+      + escapeHtml(entityName + ' — ' + jenis.nama)
+      + '</div>'
+      + (info ? '<div style="font-size:13px;opacity:0.9;">' + escapeHtml(info) + '</div>' : '')
+      + '</div></div>';
+  }
+
+  function renderTable(items) {
+    var table = document.getElementById('laporan-preview-table');
+    if (!table) return;
+
+    var jenis = JENIS_LAPORAN[state.jenisSaatIni] || { kolom: [] };
+    var columns = jenis.kolom || [];
+
+    if (!columns.length) {
+      table.innerHTML = '<table><tbody><tr><td class="laporan-preview__table__empty">Jenis laporan belum dikenali.</td></tr></tbody></table>';
+      return;
+    }
+
+    var head = '<tr>' + columns.map(function (column) {
+      return '<th>' + escapeHtml(column.header) + '</th>';
+    }).join('') + '</tr>';
+
+    var body = '';
+
+    if (!items || !items.length) {
+      body = '<tr><td colspan="' + columns.length + '" class="laporan-preview__table__empty">Tidak ada data untuk periode yang dipilih.</td></tr>';
+    } else {
+      body = items.map(function (item) {
+        return '<tr>' + columns.map(function (column) {
+          var value = item ? item[column.field] : '';
+          var display = value === undefined || value === null || value === '' ? '—' : value;
+          return '<td>' + escapeHtml(display) + '</td>';
+        }).join('') + '</tr>';
+      }).join('');
+    }
+
+    table.innerHTML = '<table><thead>' + head + '</thead><tbody>' + body + '</tbody></table>';
+
+    var rows = table.querySelectorAll('tbody tr');
+    Array.prototype.forEach.call(rows, function (row) {
+      row.style.pageBreakInside = 'avoid';
+    });
+  }
+
+  function buildKpiCards(metrics) {
+    return metrics.map(function (metric) {
+      return '<div class="kpi-card">'
+        + '<div class="kpi-value">' + escapeHtml(metric.value) + '</div>'
+        + '<div class="kpi-label">' + escapeHtml(metric.label) + '</div>'
+        + '</div>';
+    }).join('');
+  }
+
+  function renderKpi(items) {
+    var container = document.getElementById('laporan-preview-kpi');
+    if (!container) return;
+
+    var list = items || [];
+    var metrics = [];
+
+    if (state.jenisSaatIni === 'rekap-stok') {
+      var totalAktif = 0;
+      var totalKarantina = 0;
+
+      list.forEach(function (item) {
+        totalAktif += toNumber(item.Stok_Aktif);
+        totalKarantina += toNumber(item.Stok_Karantina);
+      });
+
+      metrics = [
+        { label: 'Total SKU', value: list.length },
+        { label: 'Total Stok Aktif', value: totalAktif },
+        { label: 'Total Stok Karantina', value: totalKarantina }
+      ];
+    } else if (state.jenisSaatIni === 'mutasi') {
+      var masuk = 0;
+      var keluar = 0;
+
+      list.forEach(function (item) {
+        masuk += toNumber(item.Qty_Masuk);
+        keluar += toNumber(item.Qty_Keluar);
+      });
+
+      metrics = [
+        { label: 'Total Mutasi', value: list.length },
+        { label: 'Qty Masuk', value: masuk },
+        { label: 'Qty Keluar', value: keluar }
+      ];
+    } else if (state.jenisSaatIni === 'outbound') {
+      var orders = {};
+      var delivered = 0;
+      var onTime = 0;
+
+      list.forEach(function (item) {
+        var key = String(item.No_DO || item.ID_Outbound || '').toUpperCase();
+        if (key) orders[key] = true;
+        var status = String(item.Status_Kirim || '').toUpperCase();
+        var otd = String(item.Status_OTD || '').toUpperCase();
+        if (status === 'DELIVERED' || status === 'COMPLETED' || status === 'TERKIRIM') delivered++;
+        if (otd === 'ONTIME' || otd === 'ON_TIME' || otd === 'TEPAT WAKTU') onTime++;
+      });
+
+      metrics = [
+        { label: 'Total Order', value: Object.keys(orders).length },
+        { label: 'Baris Terkirim', value: delivered },
+        { label: 'Baris Tepat Waktu', value: onTime }
+      ];
+    } else if (state.jenisSaatIni === 'inbound') {
+      var pending = 0;
+      var selesai = 0;
+
+      list.forEach(function (item) {
+        var status = String(item.Status_Inbound || '').toUpperCase();
+        if (status === 'PUTAWAY_COMPLETED' || status === 'QC_COMPLETED' || status === 'RECEIVED' || status === 'COMPLETED') {
+          selesai++;
+        } else {
+          pending++;
+        }
+      });
+
+      metrics = [
+        { label: 'Total Penerimaan', value: list.length },
+        { label: 'Selesai', value: selesai },
+        { label: 'Belum Selesai', value: pending }
+      ];
+    } else if (state.jenisSaatIni === 'baso') {
+      var selisih = 0;
+
+      list.forEach(function (item) {
+        if (toNumber(item.Selisih) !== 0) selisih++;
+      });
+
+      metrics = [
+        { label: 'Total Item Diperiksa', value: list.length },
+        { label: 'Item Berselisih', value: selisih }
+      ];
+    } else {
+      metrics = [{ label: 'Total Baris Data', value: list.length }];
+    }
+
+    container.innerHTML = buildKpiCards(metrics);
+  }
+
+  function getItemDate(item) {
+    if (!item) return '';
+    var candidates = [
+      item.Tanggal, item.Tanggal_SO, item.Tgl_Target_Kirim,
+      item.Tanggal_Dispatch, item.Tgl_Aktual_Tiba, item.Last_Update
+    ];
+
+    for (var i = 0; i < candidates.length; i++) {
+      var text = String(candidates[i] || '').trim();
+      if (text) return text.slice(0, 10);
+    }
+
+    return '';
+  }
+
+  function applyDateFilter(items) {
+    var dari = document.getElementById('laporan-tgl-dari');
+    var sampai = document.getElementById('laporan-tgl-sampai');
+    var from = dari ? String(dari.value || '') : '';
+    var to = sampai ? String(sampai.value || '') : '';
+
+    if (!from && !to) return items || [];
+
+    return (items || []).filter(function (item) {
+      var date = getItemDate(item);
+      if (!date) return false;
+      if (from && date < from) return false;
+      if (to && date > to) return false;
+      return true;
+    });
+  }
+
+  function extractItems(payload) {
+    if (!payload) return [];
+    if (Array.isArray(payload)) return payload;
+    if (Array.isArray(payload.items)) return payload.items;
+    if (Array.isArray(payload.data)) return payload.data;
+    return [];
+  }
+
+  function muatDataLive(periodeLabel) {
+    var jenis = JENIS_LAPORAN[state.jenisSaatIni] || {};
+    var route = jenis.route;
+    var table = document.getElementById('laporan-preview-table');
+
+    renderPreviewHeader(periodeLabel || '');
+
+    if (table) {
+      table.innerHTML = '<table><tbody><tr><td class="laporan-preview__table__empty">Sedang memuat data…</td></tr></tbody></table>';
+    }
+
+    if (!route) {
+      renderTable([]);
+      renderKpi([]);
+      return Promise.resolve([]);
+    }
+
+    var params = { entity: state.entityCode, warehouse: state.entityCode };
+
+    if (state.jenisSaatIni === 'mutasi') {
+      var skuInput = document.getElementById('laporan-filter-sku');
+      if (skuInput && String(skuInput.value || '').trim()) {
+        params.kodeSku = String(skuInput.value).trim();
+      }
+    }
+
+    if (!WMS.api || typeof WMS.api.request !== 'function') {
+      renderTable([]);
+      renderKpi([]);
+      return Promise.resolve([]);
+    }
+
+    return WMS.api.request(route, params)
+      .then(function (res) {
+        var items = applyDateFilter(extractItems(res));
+        state.data = items;
+        renderTable(items);
+        renderKpi(items);
+        log('Muat ' + route + ' berhasil: ' + items.length + ' baris.');
+        return items;
+      })
+      .catch(function (error) {
+        log('Gagal memuat ' + route + ': ' + (error && error.message ? error.message : error));
+        state.data = [];
+        renderTable([]);
+        renderKpi([]);
+        return [];
+      });
+  }
+
+  WMS.laporan.tampilkanPratinjau = function () {
+    var select = document.getElementById('laporan-periode');
+    var selectedValue = select ? String(select.value || 'active') : 'active';
+    var selectedOption = select && select.options[select.selectedIndex]
+      ? select.options[select.selectedIndex]
+      : null;
+
+    var entity = resolveSelectedEntity();
+    setEntityOption(entity);
+
+    if (isArchiveValue(selectedValue)) {
+      state.isArchiveMode = true;
+      state.archiveId = selectedOption ? String(selectedOption.getAttribute('data-archive-id') || '') : '';
+      state.archiveSpreadsheetId = selectedOption ? String(selectedOption.getAttribute('data-spreadsheet-id') || '') : '';
+
+      var label = selectedOption ? selectedOption.textContent : 'Arsip';
+      var url = state.archiveSpreadsheetId
+        ? 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(state.archiveSpreadsheetId) + '/edit'
+        : '';
+      var link = url
+        ? ' <a href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer" style="color:#b45309;text-decoration:underline;">Buka spreadsheet arsip</a>'
+        : '';
+
+      showBanner('<div style="background:#fff3e0;color:#9a3412;padding:10px 14px;border-radius:8px;margin-bottom:16px;font-weight:700;">'
+        + 'Mode Arsip Read-Only — ' + escapeHtml(label) + '. Data live tidak diubah.' + link
+        + '</div>');
+
+      renderPreviewHeader(label);
+      renderTable([]);
+      renderKpi([]);
+
+      var table = document.getElementById('laporan-preview-table');
+      if (table) {
+        table.innerHTML = '<table><tbody><tr><td class="laporan-preview__table__empty">'
+          + 'Snapshot periode ini tersimpan sebagai salinan spreadsheet di Drive'
+          + (url ? '. Gunakan tautan arsip di atas untuk melihat datanya.' : '.')
+          + '</td></tr></tbody></table>';
+      }
+
+      return Promise.resolve([]);
+    }
+
+    state.isArchiveMode = false;
+    state.archiveId = '';
+    state.archiveSpreadsheetId = '';
+    showBanner('');
+
+    var activeLabel = '';
+    var activePeriod = state.activePeriod || getActivePeriodFromClient();
+
+    if (selectedOption && selectedValue === 'active') {
+      activeLabel = 'Periode Aktif — ' + activePeriod.label;
+    }
+
+    return muatDataLive(activeLabel || activePeriod.label || '');
+  };
+
+  /* ========================================================================
+   * TTD (tanda tangan)
+   * ===================================================================== */
+
+  function readTTDStore() {
+    try {
+      var raw = global.localStorage.getItem(STORAGE_KEYS.TTD);
+      if (!raw) return {};
+      var parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function writeTTDStore(value) {
+    try {
+      global.localStorage.setItem(STORAGE_KEYS.TTD, JSON.stringify(value || {}));
+      return true;
+    } catch (error) {
+      log('Gagal menyimpan TTD ke localStorage: ' + (error && error.message ? error.message : error));
+      return false;
+    }
+  }
+
+  function getDefaultTTD() {
+    var today = formatTanggalIndonesia(new Date());
+    return {
+      pengaju: { nama: '', jabatan: 'Warehouse Supervisor', kotaTanggal: today, gambar: '' },
+      hod: { nama: '', jabatan: 'Head of Department', kotaTanggal: today, gambar: '' }
+    };
+  }
+
+  function mergeTTD(stored) {
+    var defaults = getDefaultTTD();
+    var source = stored && typeof stored === 'object' ? stored : {};
+
+    return {
+      pengaju: Object.assign({}, defaults.pengaju, source.pengaju || {}),
+      hod: Object.assign({}, defaults.hod, source.hod || {})
+    };
+  }
+
+  function fillTTDInputs(data) {
+    var map = [
+      ['ttd-pengaju-nama', data.pengaju.nama],
+      ['ttd-pengaju-jabatan', data.pengaju.jabatan],
+      ['ttd-pengaju-kotatgl', data.pengaju.kotaTanggal],
+      ['ttd-hod-nama', data.hod.nama],
+      ['ttd-hod-jabatan', data.hod.jabatan],
+      ['ttd-hod-kotatgl', data.hod.kotaTanggal]
+    ];
+
+    map.forEach(function (entry) {
+      var input = document.getElementById(entry[0]);
+      if (input) input.value = entry[1] || '';
+    });
+  }
+
+  function applyTTDDefaults() {
+    var data = mergeTTD(readTTDStore());
+    fillTTDInputs(data);
+    return data;
+  }
+
+  function renderTTD() {
+    var container = document.getElementById('laporan-ttd-preview');
+    if (!container) return;
+
+    var data = mergeTTD(readTTDStore());
+    var entity = state.entity || {};
+    var entityName = entity.company || entity.name || state.entityCode || 'Gudang';
+
+    function block(side) {
+      var person = data[side];
+      var image = person.gambar
+        ? '<img src="' + escapeHtml(person.gambar) + '" alt="TTD" style="max-height:64px;max-width:160px;object-fit:contain;margin:8px auto;display:block;">'
+        : '<div style="height:64px;"></div>';
+
+      return '<div style="flex:1;text-align:center;padding:0 12px;">'
+        + '<div style="font-size:12px;color:#475569;margin-bottom:4px;">' + escapeHtml(entityName) + '</div>'
+        + image
+        + '<div style="border-top:1px solid #0f172a;margin:0 auto;padding-top:6px;max-width:220px;font-weight:700;">'
+        + escapeHtml(person.nama || '................................')
+        + '</div>'
+        + '<div style="font-size:12px;color:#475569;">' + escapeHtml(person.jabatan || '') + '</div>'
+        + '<div style="font-size:12px;color:#475569;margin-top:4px;">' + escapeHtml(person.kotaTanggal || '') + '</div>'
+        + '</div>';
+    }
+
+    container.innerHTML = '<div style="display:flex;justify-content:space-between;gap:24px;margin-top:32px;padding:16px 8px;border-top:1px solid #e2e8f0;">'
+      + block('pengaju')
+      + block('hod')
+      + '</div>';
+  }
+
+  function readImageFile(input, callback) {
+    if (!input || !input.files || !input.files.length) {
+      callback('');
+      return;
+    }
+
+    var file = input.files[0];
+
+    if (file.size > 2 * 1024 * 1024) {
+      if (global.alert) global.alert('Ukuran gambar TTD maksimal 2MB.');
+      callback('');
+      return;
+    }
+
+    if (typeof global.FileReader !== 'function') {
+      callback('');
+      return;
+    }
+
+    var reader = new global.FileReader();
+    reader.onload = function () {
+      callback(String(reader.result || ''));
+    };
+    reader.onerror = function () {
+      callback('');
+    };
+    reader.readAsDataURL(file);
+  }
+
+  WMS.laporan.simpanTTD = function () {
+    function valueOf(id) {
+      var input = document.getElementById(id);
+      return input ? String(input.value || '').trim() : '';
+    }
+
+    var next = {
+      pengaju: {
+        nama: valueOf('ttd-pengaju-nama'),
+        jabatan: valueOf('ttd-pengaju-jabatan') || 'Warehouse Supervisor',
+        kotaTanggal: valueOf('ttd-pengaju-kotatgl') || formatTanggalIndonesia(new Date()),
+        gambar: (mergeTTD(readTTDStore()).pengaju || {}).gambar || ''
+      },
+      hod: {
+        nama: valueOf('ttd-hod-nama'),
+        jabatan: valueOf('ttd-hod-jabatan') || 'Head of Department',
+        kotaTanggal: valueOf('ttd-hod-kotatgl') || formatTanggalIndonesia(new Date()),
+        gambar: (mergeTTD(readTTDStore()).hod || {}).gambar || ''
+      }
+    };
+
+    var pending = 2;
+    var failed = false;
+
+    function done() {
+      pending--;
+      if (pending > 0) return;
+
+      if (!failed) {
+        var saved = writeTTDStore(next);
+        if (!saved) {
+          if (global.alert) global.alert('TTD tersimpan untuk sesi ini, tetapi localStorage penuh. Hapus salah satu gambar TTD.');
+        }
+      }
+
+      renderTTD();
+      WMS.laporan.tutupPengaturanTTD();
+      log('Pengaturan TTD disimpan.');
+    }
+
+    readImageFile(document.getElementById('ttd-pengaju-gambar'), function (dataUrl) {
+      if (dataUrl) next.pengaju.gambar = dataUrl;
+      done();
+    });
+
+    readImageFile(document.getElementById('ttd-hod-gambar'), function (dataUrl) {
+      if (dataUrl) next.hod.gambar = dataUrl;
+      done();
+    });
+  };
+
+  WMS.laporan.hapusTTDPengaju = function () {
+    var data = mergeTTD(readTTDStore());
+    data.pengaju.gambar = '';
+    writeTTDStore(data);
+
+    var input = document.getElementById('ttd-pengaju-gambar');
+    if (input) input.value = '';
+    renderTTD();
+  };
+
+  WMS.laporan.hapusTTDHod = function () {
+    var data = mergeTTD(readTTDStore());
+    data.hod.gambar = '';
+    writeTTDStore(data);
+
+    var input = document.getElementById('ttd-hod-gambar');
+    if (input) input.value = '';
+    renderTTD();
+  };
+
+  WMS.laporan.bukaPengaturanTTD = function () {
+    if (!canManageArchive()) {
+      if (global.alert) {
+        global.alert('Hanya untuk role SPV, SUPERVISOR, HOD, ADMIN, atau OWNER.');
+      }
+      return;
+    }
+
+    applyTTDDefaults();
+
+    var modal = document.getElementById('laporan-ttd-modal');
+    if (modal) {
+      modal.classList.add('is-open');
+      modal.setAttribute('aria-hidden', 'false');
+    }
+  };
+
+  WMS.laporan.tutupPengaturanTTD = function () {
+    var modal = document.getElementById('laporan-ttd-modal');
+    if (modal) {
+      modal.classList.remove('is-open');
+      modal.setAttribute('aria-hidden', 'true');
+    }
+  };
+
+  /* ========================================================================
+   * Jenis laporan & inisialisasi
+   * ===================================================================== */
+
+  WMS.laporan.switchType = function (button) {
+    var type = button && button.getAttribute ? button.getAttribute('data-type') : '';
+
+    if (!type || !JENIS_LAPORAN[type]) return;
+
+    state.jenisSaatIni = type;
+
+    var tabs = document.querySelectorAll('#laporan-tabs .laporan-tab');
+    Array.prototype.forEach.call(tabs, function (tab) {
+      tab.classList.toggle('is-active', tab === button);
+    });
+
+    try {
+      global.localStorage.setItem(STORAGE_KEYS.JENIS, type);
+    } catch (error) {
+      // abaikan
+    }
+
+    WMS.laporan.tampilkanPratinjau();
+  };
+
+  function bindModalClose() {
+    var buttons = document.querySelectorAll('[data-ttd-close]');
+    Array.prototype.forEach.call(buttons, function (button) {
+      if (button.getAttribute('data-bound') === '1') return;
+      button.setAttribute('data-bound', '1');
+      button.addEventListener('click', function () {
+        WMS.laporan.tutupPengaturanTTD();
+      });
+    });
+  }
+
+  WMS.laporan.init = function () {
+    if (state.initialized) return;
+
+    state.initialized = true;
+    state.userRole = getUserRole();
+
+    var savedEntity = '';
+    var savedJenis = '';
+
+    try {
+      savedEntity = String(global.localStorage.getItem(STORAGE_KEYS.ENTITAS) || '').toUpperCase();
+      savedJenis = String(global.localStorage.getItem(STORAGE_KEYS.JENIS) || '');
+    } catch (error) {
+      savedEntity = '';
+      savedJenis = '';
+    }
+
+    if (savedJenis && JENIS_LAPORAN[savedJenis]) {
+      state.jenisSaatIni = savedJenis;
+      var activeTab = document.querySelector('#laporan-tabs .laporan-tab[data-type="' + savedJenis + '"]');
+      if (activeTab) {
+        Array.prototype.forEach.call(document.querySelectorAll('#laporan-tabs .laporan-tab'), function (tab) {
+          tab.classList.toggle('is-active', tab === activeTab);
+        });
+      }
+    }
+
+    var entity = savedEntity === 'EPIC' || savedEntity === 'GEA'
+      ? savedEntity
+      : resolveSelectedEntity();
+
+    setEntityOption(entity);
+    applyTTDDefaults();
+    renderTTD();
+    bindModalClose();
+    log('init selesai untuk entitas ' + entity + '.');
+
+    return WMS.laporan.loadArchiveList().then(function () {
+      if (state.archives.length === 0) {
+        var status = document.getElementById('laporan-periode-status');
+        if (status) {
+          status.textContent = 'Belum ada arsip bulanan. Menampilkan bulan berjalan.';
+        }
+      }
+      return state.archives;
+    });
+  };
+
+  /* ========================================================================
+   * Bootstrap
+   * ===================================================================== */
+
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', function () {
+        WMS.laporan.init();
+      });
+    } else {
+      WMS.laporan.init();
+    }
+  }
+})(window);
