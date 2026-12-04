@@ -5,18 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="WMS Terpadu - Pusat Laporan PDF Resmi CV EPIC & PT GEA">
   <title>Gudang CV EPIC · Pusat Laporan</title>
-  <link rel="icon" type="image/png" href="assets/favicon-anemone.png?v=20261204-laporan-token-fix">
-  <link rel="apple-touch-icon" href="assets/icon-anemone-192.png?v=20261204-laporan-token-fix">
-  <link rel="manifest" href="manifest.json?v=20261204-laporan-token-fix">
+  <link rel="icon" type="image/png" href="assets/favicon-anemone.png?v=20261204-laporan-session-badge">
+  <link rel="apple-touch-icon" href="assets/icon-anemone-192.png?v=20261204-laporan-session-badge">
+  <link rel="manifest" href="manifest.json?v=20261204-laporan-session-badge">
   <title>Gudang CV EPIC · Pusat Laporan</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/base.css?v=20261204-laporan-token-fix">
-  <link rel="stylesheet" href="css/styles.css?v=20261204-laporan-token-fix">
-  <link rel="stylesheet" href="css/theme-epic.css?v=20261204-laporan-token-fix">
-  <link rel="stylesheet" href="css/theme-gea.css?v=20261204-laporan-token-fix">
-  <script src="js/theme.js?v=20261204-laporan-token-fix"></script>
+  <link rel="stylesheet" href="css/base.css?v=20261204-laporan-session-badge">
+  <link rel="stylesheet" href="css/styles.css?v=20261204-laporan-session-badge">
+  <link rel="stylesheet" href="css/theme-epic.css?v=20261204-laporan-session-badge">
+  <link rel="stylesheet" href="css/theme-gea.css?v=20261204-laporan-session-badge">
+  <script src="js/theme.js?v=20261204-laporan-session-badge"></script>
   <style>
     /* ==========================================================================
        Halaman Lapar/Pusat Laporan — Overrides & Print Styles
@@ -321,10 +321,11 @@
           <h1 class="topbar__title" id="laporan-page-title">Pusat Laporan PDF</h1>
         </div>
         <div class="topbar__meta" style="gap: 12px;">
-          <span class="api-status" id="laporan-api-status" data-api-status="idle" title="Status koneksi API">
+          <span class="api-status" id="laporan-api-status" data-api-status="idle" title="Status sesi login">
             <span class="api-status__dot" aria-hidden="true"></span>
-            <span class="api-status__label">Menunggu login</span>
+            <span class="api-status__label" id="laporan-api-status-label">Memeriksa sesi…</span>
           </span>
+          <a class="btn btn--ghost btn--sm" id="laporan-login-link" href="index.html" hidden aria-hidden="true">Login Ulang</a>
         </div>
       </header>
 
@@ -493,11 +494,11 @@
   <!-- Urutan sama seperti cv-epic.html/dashboard-so.html: config -> api -> auth
        -> core-router, lalu modul laporan. Semua dimuat di akhir body agar
        body[data-warehouse] dan sesi login sudah siap sebelum boot. -->
-  <script src="js/config.js?v=20261204-laporan-token-fix"></script>
-  <script src="js/api.js?v=20261204-laporan-token-fix"></script>
-  <script src="js/auth.js?v=20261204-laporan-token-fix"></script>
-  <script src="js/core-router.js?v=20261204-laporan-token-fix"></script>
-  <script src="js/laporan.js?v=20261204-laporan-token-fix"></script>
+  <script src="js/config.js?v=20261204-laporan-session-badge"></script>
+  <script src="js/api.js?v=20261204-laporan-session-badge"></script>
+  <script src="js/auth.js?v=20261204-laporan-session-badge"></script>
+  <script src="js/core-router.js?v=20261204-laporan-session-badge"></script>
+  <script src="js/laporan.js?v=20261204-laporan-session-badge"></script>
 
   <script>
     // Inisialisasi WMS.laporan jika belum ada

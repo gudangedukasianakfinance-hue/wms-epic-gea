@@ -46,6 +46,7 @@
     archives: [],
     loaded: false,
     initialized: false,
+    sessionEventsBound: false,
     userRole: '',
     data: []
   };
@@ -189,6 +190,108 @@
     return String((session && session.token) || '');
   }
 
+  function formatRoleLabel(role) {
+    var value = String(role || '').toUpperCase();
+    var map = {
+      SUPERVISOR: 'Supervisor',
+      SPV: 'SPV',
+      HOD: 'HOD',
+      ADMIN: 'Admin',
+      OWNER: 'Owner',
+      STAFF: 'Staff'
+    };
+    return map[value] || value;
+  }
+
+  function resolveSessionEntity(session) {
+    // Entitas yang sedang dipilih di halaman adalah konteks paling akurat,
+    // karena request API juga memakai state.entityCode.
+    if (state.entityCode === 'EPIC' || state.entityCode === 'GEA') return state.entityCode;
+
+    var access = String((session && session.user && session.user.aksesGudang) || '').toUpperCase();
+    if (access === 'EPIC' || access === 'GEA') return access;
+
+    var warehouse = String((session && session.warehouse) || '').toUpperCase();
+    if (warehouse === 'EPIC' || warehouse === 'GEA') return warehouse;
+
+    return resolveContextEntity();
+  }
+
+  /**
+   * Memperbarui badge status di header laporan.
+   * Sebelumnya badge statis "Menunggu login" meski sesi sudah aktif karena
+   * api.js hanya memperbarui elemen #api-status (bukan #laporan-api-status).
+   * - Sesi aktif  -> "<Nama> • <Role> • <Entitas>" (hijau/online).
+   * - Tanpa sesi  -> "Belum login" (merah) + tautan "Login Ulang" ke index.html.
+   */
+  function updateSessionBadge() {
+    var badge = document.getElementById('laporan-api-status');
+    var label = document.getElementById('laporan-api-status-label');
+    var loginLink = document.getElementById('laporan-login-link');
+    var session = resolveSessionData();
+    var user = (session && session.user) || null;
+
+    if (!label && badge && typeof badge.querySelector === 'function') {
+      label = badge.querySelector('.api-status__label');
+    }
+
+    if (!user) {
+      if (badge) {
+        badge.setAttribute('data-api-status', 'offline');
+        badge.setAttribute('title', 'Sesi login tidak ditemukan');
+      }
+      if (label) label.textContent = 'Belum login';
+
+      if (loginLink) {
+        loginLink.hidden = false;
+        loginLink.removeAttribute('aria-hidden');
+      }
+      return false;
+    }
+
+    var name = String(user.namaLengkap || user.username || 'Pengguna').trim();
+    var role = String(user.role || user.jabatan || '').trim();
+    var entity = resolveSessionEntity(session);
+    var text = name +
+      (role ? ' • ' + formatRoleLabel(role) : '') +
+      ' • ' + entity;
+
+    if (badge) {
+      badge.setAttribute('data-api-status', 'online');
+      badge.setAttribute('title', text);
+    }
+    if (label) label.textContent = text;
+    if (loginLink) {
+      loginLink.hidden = true;
+      loginLink.setAttribute('aria-hidden', 'true');
+    }
+
+    return true;
+  }
+
+  /**
+   * Badge ikut berubah saat login baru, sesi kedaluwarsa, atau logout.
+   * auth.js mengirim event custom `wms:session` / `wms:logout`.
+   */
+  function bindSessionEvents() {
+    if (state.sessionEventsBound || typeof document === 'undefined' ||
+        typeof document.addEventListener !== 'function') {
+      return;
+    }
+
+    state.sessionEventsBound = true;
+
+    document.addEventListener('wms:session', function () {
+      updateSessionBadge();
+    });
+    document.addEventListener('wms:auth-ready', function () {
+      updateSessionBadge();
+    });
+    document.addEventListener('wms:logout', function () {
+      updateSessionBadge();
+    });
+  }
+
   /**
    * Memastikan WMS.auth sudah diinisialisasi. auth.js menyimpan token di
    * sessionStorage; api.js otomatis menyisipkan token tersebut ke setiap
@@ -211,6 +314,7 @@
       session = WMS.auth.getSession();
     }
 
+    updateSessionBadge();
     return session;
   }
 
@@ -1088,6 +1192,8 @@
 
     // Inisialisasi sesi SEBELUM request API agar token otomatis disisipkan.
     ensureApiSession();
+    bindSessionEvents();
+    updateSessionBadge();
     state.userRole = getUserRole();
 
     if (savedJenis && JENIS_LAPORAN[savedJenis]) {
@@ -1124,6 +1230,8 @@
     // Skrip dimuat di akhir body: tetapkan konteks entitas sebelum
     // core-router boot (DOMContentLoaded) memanggil auth.init().
     applyEntityContext(resolveContextEntity());
+    bindSessionEvents();
+    updateSessionBadge();
 
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', function () {
