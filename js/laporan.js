@@ -159,24 +159,146 @@
     return String(value < 10 ? '0' + value : value);
   }
 
-  function getSessionUser() {
+  function resolveSessionData() {
     var session = WMS.auth && typeof WMS.auth.getSession === 'function'
       ? WMS.auth.getSession()
       : null;
 
-    if (session && session.user) return session.user;
+    if (session && session.user) return session;
 
     // Fallback: halaman laporan dapat dibuka dari sesi tersimpan saat router
-    // utama tidak melakukan boot (body tanpa data-warehouse).
+    // utama belum melakukan boot. Token tetap diambil dari sesi yang sama.
     try {
       var key = (WMS.config && WMS.config.SESSION_KEY) || 'wms.session.v1';
       var raw = global.sessionStorage ? global.sessionStorage.getItem(key) : null;
       if (!raw) return null;
       var stored = JSON.parse(raw);
-      return (stored && stored.user) || null;
+      return stored && stored.user ? stored : null;
     } catch (error) {
       return null;
     }
+  }
+
+  function getSessionUser() {
+    var session = resolveSessionData();
+    return (session && session.user) || null;
+  }
+
+  function getSessionToken() {
+    var session = resolveSessionData();
+    return String((session && session.token) || '');
+  }
+
+  /**
+   * Memastikan WMS.auth sudah diinisialisasi. auth.js menyimpan token di
+   * sessionStorage; api.js otomatis menyisipkan token tersebut ke setiap
+   * request selama sesi aktif tersedia.
+   */
+  function ensureApiSession() {
+    if (!WMS.auth || typeof WMS.auth.init !== 'function' ||
+        typeof WMS.auth.getSession !== 'function') {
+      return null;
+    }
+
+    var session = WMS.auth.getSession();
+
+    if (!session) {
+      try {
+        WMS.auth.init();
+      } catch (error) {
+        log('Gagal inisialisasi sesi: ' + (error && error.message ? error.message : error));
+      }
+      session = WMS.auth.getSession();
+    }
+
+    return session;
+  }
+
+  function readUrlEntity() {
+    try {
+      var params = new URLSearchParams(global.location ? global.location.search : '');
+      var code = String(params.get('from') || params.get('entity') || '').toUpperCase();
+      return code === 'EPIC' || code === 'GEA' ? code : '';
+    } catch (error) {
+      return '';
+    }
+  }
+
+  function resolveContextEntity() {
+    var fromUrl = readUrlEntity();
+    if (fromUrl) return fromUrl;
+
+    var session = resolveSessionData();
+    var access = String((session && session.user && session.user.aksesGudang) || '').toUpperCase();
+
+    if (access === 'EPIC' || access === 'GEA') return access;
+
+    var sessionWarehouse = String((session && session.warehouse) || '').toUpperCase();
+    if (sessionWarehouse === 'EPIC' || sessionWarehouse === 'GEA') return sessionWarehouse;
+
+    try {
+      var saved = String(global.localStorage.getItem(STORAGE_KEYS.ENTITAS) || '').toUpperCase();
+      if (saved === 'EPIC' || saved === 'GEA') return saved;
+    } catch (error) {
+      // abaikan
+    }
+
+    if (WMS.warehouseCode === 'EPIC' || WMS.warehouseCode === 'GEA') {
+      return WMS.warehouseCode;
+    }
+
+    return 'EPIC';
+  }
+
+  function applyEntityContext(code) {
+    var entity = code === 'EPIC' || code === 'GEA' ? code : 'EPIC';
+    state.entityCode = entity;
+    state.entity = (WMS.warehouses && WMS.warehouses[entity]) || null;
+    WMS.warehouseCode = entity;
+    WMS.entity = state.entity;
+
+    try {
+      if (global.document && global.document.body) {
+        global.document.body.setAttribute('data-warehouse', entity);
+      }
+    } catch (error) {
+      // abaikan
+    }
+
+    return entity;
+  }
+
+  /**
+   * Pembungkus tunggal WMS.api.request:
+   * - memastikan sesi auth sudah diinisialisasi,
+   * - menyisipkan token sesi aktif dari auth/sessionStorage,
+   * - mengirim warehouse sesuai entitas yang dipilih.
+   */
+  function requestApi(action, params) {
+    var entity = state.entityCode === 'EPIC' || state.entityCode === 'GEA'
+      ? state.entityCode
+      : applyEntityContext(resolveContextEntity());
+
+    applyEntityContext(entity);
+    ensureApiSession();
+
+    var payload = Object.assign({}, params || {});
+    var token = getSessionToken();
+
+    if (!token) {
+      return Promise.reject(new Error('Sesi login tidak ditemukan. Silakan login ulang.'));
+    }
+
+    payload.token = token;
+    payload.warehouse = entity;
+
+    if (!WMS.api || typeof WMS.api.request !== 'function') {
+      return Promise.reject(new Error('API WMS belum siap.'));
+    }
+
+    // options.warehouse memastikan api.js memakai entitas yang sedang dipilih,
+    // bukan warehouse lama yang mungkin tersimpan di sesi.
+    return WMS.api.request(action, payload, { warehouse: entity });
   }
 
   function getUserRole() {
@@ -241,39 +363,29 @@
   function resolveSelectedEntity() {
     var select = document.getElementById('laporan-entitas');
     var value = select ? String(select.value || '').toUpperCase() : '';
-    var user = getSessionUser();
-    var access = String((user && user.aksesGudang) || '').toUpperCase();
-    var fromUrl = '';
     var hidden = document.getElementById('laporan-entity-code');
 
-    try {
-      var params = new URLSearchParams(global.location ? global.location.search : '');
-      fromUrl = String(params.get('from') || params.get('entity') || '').toUpperCase();
-    } catch (error) {
-      fromUrl = '';
-    }
-
     if (value === 'EPIC' || value === 'GEA') return value;
-    if (fromUrl === 'EPIC' || fromUrl === 'GEA') return fromUrl;
-    if (WMS.warehouseCode === 'EPIC' || WMS.warehouseCode === 'GEA') return WMS.warehouseCode;
-    if (access === 'EPIC' || access === 'GEA') return access;
+    if (state.entityCode === 'EPIC' || state.entityCode === 'GEA') return state.entityCode;
+
+    var fromUrl = readUrlEntity();
+    if (fromUrl) return fromUrl;
+
     if (hidden && (hidden.value === 'EPIC' || hidden.value === 'GEA')) return hidden.value;
 
-    return 'EPIC';
+    return resolveContextEntity();
   }
 
   function setEntityOption(code) {
     var select = document.getElementById('laporan-entitas');
     var hidden = document.getElementById('laporan-entity-code');
+    var entity = applyEntityContext(code);
 
-    if (select) select.value = code;
-    if (hidden) hidden.value = code;
-
-    state.entityCode = code;
-    state.entity = (WMS.warehouses && WMS.warehouses[code]) || null;
+    if (select) select.value = entity;
+    if (hidden) hidden.value = entity;
 
     try {
-      global.localStorage.setItem(STORAGE_KEYS.ENTITAS, code);
+      global.localStorage.setItem(STORAGE_KEYS.ENTITAS, entity);
     } catch (error) {
       // localStorage bisa diblokir; abaikan.
     }
@@ -335,7 +447,7 @@
       return Promise.resolve(null);
     }
 
-    return WMS.api.request('ARCHIVE_LIST', { entity: entity })
+    return requestApi('ARCHIVE_LIST', { entity: entity })
       .then(function (res) {
         var payload = res || {};
         var activePeriod = payload.activePeriod || getActivePeriodFromClient();
@@ -618,7 +730,7 @@
       return Promise.resolve([]);
     }
 
-    return WMS.api.request(route, params)
+    return requestApi(route, params)
       .then(function (res) {
         var items = applyDateFilter(extractItems(res));
         state.data = items;
@@ -954,7 +1066,6 @@
     if (state.initialized) return;
 
     state.initialized = true;
-    state.userRole = getUserRole();
 
     var savedEntity = '';
     var savedJenis = '';
@@ -967,6 +1078,18 @@
       savedJenis = '';
     }
 
+    // URL (?from=EPIC/GEA) adalah sumber paling otoritatif, lalu pilihan
+    // terakhir pengguna, lalu sesi aktif.
+    var urlEntity = readUrlEntity();
+    var entity = urlEntity ||
+      (savedEntity === 'EPIC' || savedEntity === 'GEA' ? savedEntity : resolveSelectedEntity());
+
+    setEntityOption(entity);
+
+    // Inisialisasi sesi SEBELUM request API agar token otomatis disisipkan.
+    ensureApiSession();
+    state.userRole = getUserRole();
+
     if (savedJenis && JENIS_LAPORAN[savedJenis]) {
       state.jenisSaatIni = savedJenis;
       var activeTab = document.querySelector('#laporan-tabs .laporan-tab[data-type="' + savedJenis + '"]');
@@ -977,11 +1100,6 @@
       }
     }
 
-    var entity = savedEntity === 'EPIC' || savedEntity === 'GEA'
-      ? savedEntity
-      : resolveSelectedEntity();
-
-    setEntityOption(entity);
     applyTTDDefaults();
     renderTTD();
     bindModalClose();
@@ -1003,6 +1121,10 @@
    * ===================================================================== */
 
   if (typeof document !== 'undefined') {
+    // Skrip dimuat di akhir body: tetapkan konteks entitas sebelum
+    // core-router boot (DOMContentLoaded) memanggil auth.init().
+    applyEntityContext(resolveContextEntity());
+
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', function () {
         WMS.laporan.init();

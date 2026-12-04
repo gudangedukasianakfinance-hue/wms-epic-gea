@@ -5,23 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="WMS Terpadu - Pusat Laporan PDF Resmi CV EPIC & PT GEA">
   <title>Gudang CV EPIC · Pusat Laporan</title>
-  <link rel="icon" type="image/png" href="assets/favicon-anemone.png?v=20261204-laporan-arsip">
-  <link rel="apple-touch-icon" href="assets/icon-anemone-192.png?v=20261204-laporan-arsip">
-  <link rel="manifest" href="manifest.json?v=20261204-laporan-arsip">
+  <link rel="icon" type="image/png" href="assets/favicon-anemone.png?v=20261204-laporan-token-fix">
+  <link rel="apple-touch-icon" href="assets/icon-anemone-192.png?v=20261204-laporan-token-fix">
+  <link rel="manifest" href="manifest.json?v=20261204-laporan-token-fix">
   <title>Gudang CV EPIC · Pusat Laporan</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/base.css?v=20261204-laporan-arsip">
-  <link rel="stylesheet" href="css/styles.css?v=20261204-laporan-arsip">
-  <link rel="stylesheet" href="css/theme-epic.css?v=20261204-laporan-arsip">
-  <link rel="stylesheet" href="css/theme-gea.css?v=20261204-laporan-arsip">
-  <script src="js/theme.js?v=20261204-laporan-arsip"></script>
-  <script src="js/config.js?v=20261204-laporan-arsip"></script>
-  <script src="js/api.js?v=20261204-laporan-arsip"></script>
-  <script src="js/core-router.js?v=20261204-laporan-arsip"></script>
-  <script src="js/auth.js?v=20261204-laporan-arsip"></script>
-  <script src="js/laporan.js?v=20261204-laporan-arsip"></script>
+  <link rel="stylesheet" href="css/base.css?v=20261204-laporan-token-fix">
+  <link rel="stylesheet" href="css/styles.css?v=20261204-laporan-token-fix">
+  <link rel="stylesheet" href="css/theme-epic.css?v=20261204-laporan-token-fix">
+  <link rel="stylesheet" href="css/theme-gea.css?v=20261204-laporan-token-fix">
+  <script src="js/theme.js?v=20261204-laporan-token-fix"></script>
   <style>
     /* ==========================================================================
        Halaman Lapar/Pusat Laporan — Overrides & Print Styles
@@ -495,6 +490,15 @@
     </div>
   </div>
 
+  <!-- Urutan sama seperti cv-epic.html/dashboard-so.html: config -> api -> auth
+       -> core-router, lalu modul laporan. Semua dimuat di akhir body agar
+       body[data-warehouse] dan sesi login sudah siap sebelum boot. -->
+  <script src="js/config.js?v=20261204-laporan-token-fix"></script>
+  <script src="js/api.js?v=20261204-laporan-token-fix"></script>
+  <script src="js/auth.js?v=20261204-laporan-token-fix"></script>
+  <script src="js/core-router.js?v=20261204-laporan-token-fix"></script>
+  <script src="js/laporan.js?v=20261204-laporan-token-fix"></script>
+
   <script>
     // Inisialisasi WMS.laporan jika belum ada
     WMS = WMS || {};
@@ -517,7 +521,8 @@
       } else if (sessionStorage) {
         // Fallback: baca langsung dari sessionStorage seperti dashboard-so.js
         try {
-          var stored = JSON.parse(sessionStorage.getItem('wms.session.v1') || 'null');
+          var sessionKey = (WMS.config && WMS.config.SESSION_KEY) || 'wms.session.v1';
+          var stored = JSON.parse(sessionStorage.getItem(sessionKey) || 'null');
           rawRole = stored && stored.user && (stored.user.role || stored.user.jabatan) || '';
         } catch (e) {}
       }
