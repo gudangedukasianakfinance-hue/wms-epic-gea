@@ -12,6 +12,7 @@
   var ui = WMS.ui;
   var STOCK_COLSPAN = 8;
   var KARTU_COLSPAN = 9;
+  var KARTU_STOK_ALL_MAX_ROWS = 300;
   var state = {
     sub: 'stock',
     stockItems: [],
@@ -137,6 +138,9 @@
             '</select>' +
             '<span class="toolbar__spacer"></span>' +
             '<span class="toolbar__note">Urut kronologis · <code>Kartu_Stok</code> · Tanpa SKU dibatasi 300 mutasi terbaru; pilih SKU untuk riwayat bulan lama penuh.</span>' +
+          '</div>' +
+          '<div id="kartu-limit-banner" role="status" aria-live="polite" hidden style="margin:12px 0;padding:12px 14px;border:1px solid #f59e0b;border-left:4px solid #f59e0b;border-radius:10px;background:#fffbeb;color:#92400e;font-size:13px;line-height:1.45;">' +
+            '<strong>Data dibatasi 300 mutasi terbaru.</strong> Pilih SKU tertentu untuk melihat riwayat bulan lama secara penuh.' +
           '</div>' +
           '<div class="table-wrap">' +
             '<table class="data-table" id="kartu-table">' +
@@ -453,11 +457,25 @@
     return item && item.isVirtual ? '—' : qtyOrZero(value);
   }
 
+  /**
+   * Peringatkan pengguna bahwa payload tanpa filter SKU dipotong server.
+   * Banner hanya muncul bila server benar-benar mengembalikan batas penuh.
+   */
+  function renderKartuLimitBanner() {
+    var banner = panel && panel.querySelector('#kartu-limit-banner');
+    if (!banner) return;
+
+    var capped = !state.kartuSku && state.kartuItems.length >= KARTU_STOK_ALL_MAX_ROWS;
+    banner.hidden = !capped;
+    banner.style.display = capped ? 'block' : 'none';
+  }
+
   function renderKartu() {
     var tbody = panel && panel.querySelector('#kartu-body');
     if (!tbody) return;
 
     var count = panel.querySelector('#kartu-count');
+    renderKartuLimitBanner();
 
     if (!state.kartuItems.length) {
       tbody.innerHTML = ui.tableEmptyRow(KARTU_COLSPAN, 'Belum ada mutasi', state.kartuSku

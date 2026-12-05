@@ -5,18 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="WMS Terpadu - Pusat Laporan PDF Resmi CV EPIC & PT GEA">
   <title>Gudang CV EPIC · Pusat Laporan</title>
-  <link rel="icon" type="image/png" href="assets/favicon-anemone.png?v=20261204-laporan-session-badge">
-  <link rel="apple-touch-icon" href="assets/icon-anemone-192.png?v=20261204-laporan-session-badge">
-  <link rel="manifest" href="manifest.json?v=20261204-laporan-session-badge">
+  <link rel="icon" type="image/png" href="assets/favicon-anemone.png?v=20261205-final">
+  <link rel="apple-touch-icon" href="assets/icon-anemone-192.png?v=20261205-final">
+  <link rel="manifest" href="manifest.json?v=20261205-final">
   <title>Gudang CV EPIC · Pusat Laporan</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/base.css?v=20261204-laporan-session-badge">
-  <link rel="stylesheet" href="css/styles.css?v=20261204-laporan-session-badge">
-  <link rel="stylesheet" href="css/theme-epic.css?v=20261204-laporan-session-badge">
-  <link rel="stylesheet" href="css/theme-gea.css?v=20261204-laporan-session-badge">
-  <script src="js/theme.js?v=20261204-laporan-session-badge"></script>
+  <link rel="stylesheet" href="css/base.css?v=20261205-final">
+  <link rel="stylesheet" href="css/styles.css?v=20261205-final">
+  <link rel="stylesheet" href="css/theme-epic.css?v=20261205-final">
+  <link rel="stylesheet" href="css/theme-gea.css?v=20261205-final">
+  <script src="js/theme.js?v=20261205-final"></script>
   <style>
     /* ==========================================================================
        Halaman Lapar/Pusat Laporan — Overrides & Print Styles
@@ -130,6 +130,23 @@
       padding: 24px; 
       min-height: 400px; 
     }
+    .laporan-preview__actions {
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+    .laporan-preview__actions[hidden] { display: none !important; }
+    .laporan-preview__actions .laporan-filter__btn {
+      background: var(--surface);
+      border-color: var(--border);
+    }
+    .laporan-preview__actions .laporan-filter__btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
     .laporan-preview__header { margin-bottom: 24px; padding-bottom: 24px; border-bottom: 1px solid var(--border); }
     .laporan-preview__kpi { 
       display: grid; 
@@ -185,12 +202,20 @@
 
     /* --- Print-Specific Styles --- */
     @media print {
-      .laporan-page { 
-        -webkit-print-color-adjust: exact !important; 
-        print-color-adjust: exact !important; 
+      @page { margin: 12mm; }
+      .laporan-page, body.laporan-shell {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+      }
+      body.laporan-shell, .app-shell, .app-main, .app-main .content {
+        background: #ffffff !important;
+        margin: 0 !important;
+        padding: 0 !important;
       }
       .no-print { display: none !important; }
-      .laporan-ctrl, .laporan-tabs, .laporan-filter, .laporan-preview__kpi { display: none !important; }
+      .topbar, .laporan-session-alert,
+      .laporan-ctrl, .laporan-tabs, .laporan-filter,
+      .laporan-preview__actions, .laporan-preview__kpi { display: none !important; }
       
       .laporan-preview { 
         border: 0 !important; 
@@ -393,9 +418,8 @@
 
           <!-- Export & TTD -->
           <div class="laporan-ctrl__section no-print" style="border-top: 1px solid var(--border); padding-top: 20px; margin-top: 20px;">
-            <button class="laporan-filter__btn--ghost" style="margin-right: 8px;" onclick="window.print()">
-              <span class="spinner" aria-hidden="true" style="margin-right: 6px;"></span>
-              Export / Cetak PDF
+            <button class="laporan-filter__btn--ghost" style="margin-right: 8px;" onclick="WMS.laporan.cetak()">
+              Cetak / Simpan PDF
             </button>
             <button class="laporan-filter__btn--ghost" onclick="WMS.laporan.bukaPengaturanTTD()">
               <span style="font-size: 11px;">Pengaturan TTD</span>
@@ -405,6 +429,15 @@
 
         <!-- Preview Area -->
         <section class="laporan-preview" id="laporan-preview">
+          <div class="laporan-preview__actions no-print" id="laporan-preview-actions" hidden>
+            <button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" onclick="WMS.laporan.cetak()">
+              Cetak / Simpan PDF
+            </button>
+            <button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" id="laporan-unduh-csv" onclick="WMS.laporan.unduhCsv()" disabled>
+              Unduh CSV
+            </button>
+          </div>
+
           <div id="laporan-mode-banner" class="no-print" style="display: none;" aria-live="polite"></div>
 
           <div class="laporan-preview__header" id="laporan-preview-header">
@@ -494,11 +527,11 @@
   <!-- Urutan sama seperti cv-epic.html/dashboard-so.html: config -> api -> auth
        -> core-router, lalu modul laporan. Semua dimuat di akhir body agar
        body[data-warehouse] dan sesi login sudah siap sebelum boot. -->
-  <script src="js/config.js?v=20261204-laporan-session-badge"></script>
-  <script src="js/api.js?v=20261204-laporan-session-badge"></script>
-  <script src="js/auth.js?v=20261204-laporan-session-badge"></script>
-  <script src="js/core-router.js?v=20261204-laporan-session-badge"></script>
-  <script src="js/laporan.js?v=20261204-laporan-session-badge"></script>
+  <script src="js/config.js?v=20261205-final"></script>
+  <script src="js/api.js?v=20261205-final"></script>
+  <script src="js/auth.js?v=20261205-final"></script>
+  <script src="js/core-router.js?v=20261205-final"></script>
+  <script src="js/laporan.js?v=20261205-final"></script>
 
   <script>
     // Inisialisasi WMS.laporan jika belum ada
@@ -529,9 +562,8 @@
       }
       var userRole = rawRole.toString().trim().toUpperCase();
       
-      // Izinkan semua variasi role supervisor & manajemen
-      // SPV, SUPERVISOR, HOD, ADMIN, OWNER
-      var rolesDiterima = ['SPV', 'SUPERVISOR', 'HOD', 'ADMIN', 'OWNER'];
+      // Role whitelist diselaraskan dengan backend: STAFF, SUPERVISOR, SPV, HOD.
+      var rolesDiterima = ['STAFF', 'SUPERVISOR', 'SPV', 'HOD'];
       var bolehAkses = rolesDiterima.indexOf(userRole) >= 0;
       
       if (!bolehAkses) {
@@ -542,7 +574,7 @@
         document.getElementById('laporan-session-alert').className = '';
         document.getElementById('laporan-session-alert').removeAttribute('class'); // sr-only removed
         // Show message
-        alert('Halaman ini memerlukan akses SPV, SUPERVISOR, HOD, ADMIN, atau OWNER. Anda akan dialihkan ke halaman utama.');
+        alert('Halaman ini memerlukan akses STAFF, SUPERVISOR, SPV, atau HOD. Anda akan dialihkan ke halaman utama.');
       } else {
         // Muat data entitas dan inisialisasi
         // Pastikan urutan load: config.js → auth.js → laporan.js sudah benar

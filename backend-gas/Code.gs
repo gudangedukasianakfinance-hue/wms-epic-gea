@@ -1,12 +1,963 @@
 /**
- * Code.gs — STUB NON-AKTIF (salinan lama).
+ * Code.gs
  * ---------------------------------------------------------------------------
- * File ini sengaja dikosongkan dari deklarasi `const`/fungsi agar tidak
- * bentrok dengan router kanonik di `backend-gas/Code.gs`.
+ * Router utama API WMS (Google Apps Script Web App).
  *
- * Router API dan route arsip bulanan yang dipakai deployment hanya ada di:
- *   backend-gas/Code.gs
- *   backend-gas/ArchiveService.gs
+ * Request:
+ *   POST  application/json  { action, token?, warehouse?, ...payload }
+ *   GET   ?action=...&token=...&warehouse=...
  *
- * Jangan menambahkan handler/route di folder salinan ini.
+ * Webhook internal AppSheet (tanpa JWT browser):
+ *   POST  { action: "INBOUND_PUTAWAY", warehouse, appsheetWebhookKey,
+ *           idInbound, lokasiRak? }
+ *   Kunci harus sama dengan Script Property APPSHEET_WEBHOOK_KEY.
+ *   Jika properti kosong, jalur webhook dinonaktifkan.
+ *   PIC audit trail menggunakan identitas tetap "AppSheet Mobile".
+ *
+ * Response JSON standar:
+ *   { status: "success" | "error", code: 200|400|401|403|500,
+ *     message: "...", data: ... }
+ *
+ * Catatan: ContentService Google Apps Script tidak dapat mengubah HTTP status
+ * code. Karena itu field `code` pada body adalah status yang otoritatif bagi
+ * frontend. LOGIN hanya diterima melalui POST agar PIN hash tidak masuk URL.
+ *
+ * Menambah endpoint modul baru (Tahap 2):
+ *   registerRoute('MODUL_BARU_ACTION', {
+ *     requiredRole: 'STAFF',       // STAFF | SUPERVISOR | null
+ *     requireWarehouse: true,      // default true
+ *     successMessage: '...',
+ *     handler: function (context) {
+ *       return InboundService.getPendingPutaway(context);
+ *     }
+ *   });
  */
+
+const API_ROUTE_DEFINITIONS = {};
+
+/**
+ * Autentikasi webhook internal AppSheet.
+ *
+ * AppSheet tidak memiliki JWT browser. Untuk action INBOUND_PUTAWAY, request
+ * POST boleh membawa `appsheetWebhookKey` yang harus sama dengan Script
+ * Property `APPSHEET_WEBHOOK_KEY`. Bila properti kosong, jalur webhook selalu
+ * ditolak sehingga kunci kosong tidak pernah dianggap cocok.
+ */
+const APPSHEET_WEBHOOK_PROPERTY = 'APPSHEET_WEBHOOK_KEY';
+const APPSHEET_WEBHOOK_ACTION = 'INBOUND_PUTAWAY';
+const APPSHEET_WEBHOOK_DEFAULT_PIC = 'AppSheet Mobile';
+
+
+/**
+ * Mendaftarkan action API.
+ *
+ * @param {string} action Nama action (case-insensitive).
+ * @param {{handler: Function, isPublic?: boolean, requireWarehouse?: boolean, requiredRole?: string|null, successMessage?: string}} definition Definisi route.
+ * @return {Object} Definisi route yang tersimpan.
+ */
+function registerRoute(action, definition) {
+  const normalizedAction = String(action == null ? '' : action).trim().toUpperCase();
+
+  if (!normalizedAction) {
+    throw new Error('registerRoute: action wajib diisi.');
+  }
+
+  if (!definition || typeof definition !== 'object') {
+    throw new Error('registerRoute: definition wajib berupa objek untuk action ' + normalizedAction + '.');
+  }
+
+  if (typeof definition.handler !== 'function') {
+    throw new Error('registerRoute: handler wajib berupa function untuk action ' + normalizedAction + '.');
+  }
+
+  API_ROUTE_DEFINITIONS[normalizedAction] = definition;
+  return definition;
+}
+
+/**
+ * Entry point HTTP POST.
+ * @param {Object} e Event Apps Script.
+ * @return {TextOutput} Response JSON.
+ */
+function doPost(e) {
+  resetRequestCaches_();
+  const body = parsePostBodyForSync_(e);
+  const syncAction = body && body.action ? String(body.action).trim().toUpperCase() : '';
+
+  switch (syncAction) {
+    case 'SYNC_INBOUND_PUTAWAY':
+      try {
+        const data = InboundService.syncCompletedPutawayFromSheet(
+          body.dbId || body.warehouse,
+          body.userEmail || body.pic
+        );
+        return createJsonResponse_(buildSuccessResponse_('Sinkronisasi putaway AppSheet berhasil.', data));
+      } catch (error) {
+        console.error('[SYNC_INBOUND_PUTAWAY] Sinkronisasi gagal: ' +
+          (error && error.stack ? error.stack : String(error)));
+        return createJsonResponse_(toErrorResponse_(error));
+      }
+    default:
+      break;
+  }
+
+  return handleApiRequest_(e, 'POST');
+}
+
+/** Membaca JSON POST untuk dispatch action sinkronisasi langsung. */
+function parsePostBodyForSync_(event) {
+  const contents = event && event.postData && event.postData.contents;
+  if (!contents) return null;
+  try {
+    const parsed = JSON.parse(contents);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+/**
+ * Entry point HTTP GET.
+ * @param {Object} e Event Apps Script.
+ * @return {TextOutput} Response JSON.
+ */
+function doGet(e) {
+  resetRequestCaches_();
+  return handleApiRequest_(e, 'GET');
+}
+
+/**
+ * Orkestrasi request: parse -> validasi sesi -> dispatch -> response.
+ *
+ * @param {Object} event Event Apps Script.
+ * @param {string} method POST atau GET.
+ * @return {TextOutput} Response JSON.
+ */
+function handleApiRequest_(event, method) {
+  try {
+    const request = parseRequest_(event, method);
+    const response = dispatchRequest_(request, method);
+    return createJsonResponse_(response);
+  } catch (error) {
+    console.error('[API ' + String(method || '').toUpperCase() + '] Request gagal: ' +
+      (error && error.stack ? error.stack : String(error)));
+    return createJsonResponse_(toErrorResponse_(error));
+  }
+}
+
+/**
+ * Membaca kunci webhook AppSheet dari Script Property.
+ * Nilai kosong berarti jalur webhook dinonaktifkan.
+ *
+ * @return {string} Kunci webhook tervalidasi atau string kosong.
+ */
+function getAppsheetWebhookKey_() {
+  try {
+    if (typeof PropertiesService === 'undefined' || !PropertiesService) return '';
+
+    const properties = PropertiesService.getScriptProperties();
+
+    if (!properties) return '';
+
+    return String(properties.getProperty(APPSHEET_WEBHOOK_PROPERTY) == null ? '' : properties.getProperty(APPSHEET_WEBHOOK_PROPERTY)).trim();
+  } catch (error) {
+    return '';
+  }
+}
+
+/**
+ * Memeriksa apakah request merupakan webhook AppSheet yang sah.
+ *
+ * Hanya action INBOUND_PUTAWAY via POST dengan `appsheetWebhookKey` yang cocok
+ * terhadap Script Property yang dikonfigurasi. Ini mencegah pemakaian jalur
+ * webhook untuk action lain maupun request tanpa kunci.
+ *
+ * @param {{action: string, params: Object}} request Request ternormalisasi.
+ * @param {string} method POST atau GET.
+ * @return {boolean} True jika webhook sah.
+ */
+function isAppsheetWebhookRequest_(request, method) {
+  if (!request || request.action !== APPSHEET_WEBHOOK_ACTION) return false;
+  if (String(method == null ? '' : method).toUpperCase() !== 'POST') return false;
+
+  const params = request.params || {};
+  const provided = String(params.appsheetWebhookKey == null ? '' : params.appsheetWebhookKey).trim();
+
+  if (!provided) return false;
+
+  const expected = getAppsheetWebhookKey_();
+
+  if (expected === '') return false;
+
+  // Gunakan pembanding constant-time dari AuthService bila tersedia. Fallback
+  // lokal menjaga keamanan saat Code.gs diuji/dimuat tanpa AuthService.
+  if (typeof secureEquals_ === 'function') {
+    return secureEquals_(provided, expected);
+  }
+
+  return secureEqualsFallback_(provided, expected);
+}
+
+/**
+ * Perbandingan string constant-time tanpa early-return pada panjang, dipakai
+ * sebagai fallback bila secureEquals_ global belum tersedia.
+ *
+ * @param {*} left Nilai pertama.
+ * @param {*} right Nilai kedua.
+ * @return {boolean} True bila identik.
+ */
+function secureEqualsFallback_(left, right) {
+  const a = String(left == null ? '' : left);
+  const b = String(right == null ? '' : right);
+  const length = Math.max(a.length, b.length);
+  let difference = a.length ^ b.length;
+
+  for (let i = 0; i < length; i++) {
+    difference |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
+  }
+
+  return difference === 0;
+}
+
+/**
+ * Membuat sesi sintetis untuk webhook AppSheet yang sudah tervalidasi.
+ *
+ * Sesi ini hanya dipakai agar handler tetap memperoleh PIC pada audit trail
+ * (Kartu_Stok) tanpa memerlukan token JWT browser.
+ *
+ * @param {{action: string, warehouse: string, params: Object}} request Request ternormalisasi.
+ * @param {string} method POST atau GET.
+ * @return {Object|null} Sesi sintetis atau null bila bukan webhook sah.
+ */
+function resolveAppsheetWebhookSession_(request, method) {
+  if (!isAppsheetWebhookRequest_(request, method)) return null;
+
+  const params = request && request.params ? request.params : {};
+  const payloadPic = normalizeText_(params.pic || params.userEmail || params.user_email);
+
+  return {
+    namaLengkap: payloadPic || APPSHEET_WEBHOOK_DEFAULT_PIC,
+    username: 'appsheet-webhook',
+    role: 'STAFF',
+    aksesGudang: request.warehouse,
+    source: 'APPSHEET_WEBHOOK'
+  };
+}
+
+/**
+ * Memvalidasi sesi lalu meneruskan ke handler route.
+ *
+ * @param {{action: string, token: string, warehouse: string, params: Object}} request Request ternormalisasi.
+ * @param {string} method POST atau GET.
+ * @return {Object} Response sukses standar.
+ */
+function dispatchRequest_(request, method) {
+  if (request.action === 'LOGIN' && method !== 'POST') {
+    throw createAppError(400, 'Action LOGIN harus dipanggil melalui HTTP POST.');
+  }
+
+  const route = API_ROUTE_DEFINITIONS[request.action];
+
+  if (!route) {
+    throw createAppError(400, 'Action tidak dikenal: ' + request.action);
+  }
+
+  let session = null;
+
+  if (route.isPublic !== true) {
+    // Webhook AppSheet tervalidasi (INBOUND_PUTAWAY) tidak memerlukan JWT,
+    // tetapi tetap wajib menyertakan warehouse untuk route operasional.
+    const webhookSession = resolveAppsheetWebhookSession_(request, method);
+
+    if (webhookSession) {
+      const webhookRequireWarehouse = route.requireWarehouse !== false;
+
+      if (webhookRequireWarehouse && !request.warehouse) {
+        throw createAppError(400, 'Parameter warehouse wajib diisi.');
+      }
+
+      session = webhookSession;
+    } else {
+      if (!request.token) {
+        throw createAppError(401, 'Token sesi wajib disertakan.');
+      }
+
+      const requireWarehouse = route.requireWarehouse !== false;
+
+      if (requireWarehouse && !request.warehouse) {
+        throw createAppError(400, 'Parameter warehouse wajib diisi.');
+      }
+
+      session = AuthService.validateSession(
+        request.token,
+        requireWarehouse ? request.warehouse : null,
+        route.requiredRole || null
+      );
+    }
+  }
+
+  const context = buildContext_(request, session);
+  const data = route.handler(context);
+
+  return buildSuccessResponse_(
+    route.successMessage || 'Permintaan berhasil diproses.',
+    data
+  );
+}
+
+/**
+ * @param {{action: string, token: string, warehouse: string, params: Object}} request Request.
+ * @param {Object|null} session Sesi tervalidasi.
+ * @return {Object} Context untuk handler modul.
+ */
+function buildContext_(request, session) {
+  return {
+    action: request.action,
+    token: request.token,
+    warehouse: request.warehouse,
+    session: session,
+    params: request.params,
+
+    /**
+     * Ambil parameter dengan default.
+     * @param {string} name Nama parameter.
+     * @param {*} [defaultValue] Nilai default.
+     * @return {*} Nilai parameter.
+     */
+    get: function (name, defaultValue) {
+      if (!Object.prototype.hasOwnProperty.call(request.params, name)) {
+        return defaultValue === undefined ? null : defaultValue;
+      }
+
+      const value = request.params[name];
+
+      if (value === undefined) {
+        return defaultValue === undefined ? null : defaultValue;
+      }
+
+      return value;
+    },
+
+    /**
+     * Ambil parameter wajib; melempar 400 jika kosong.
+     * @param {string} name Nama parameter.
+     * @return {*} Nilai parameter.
+     */
+    require: function (name) {
+      const value = request.params[name];
+
+      if (value === undefined || value === null || String(value).trim() === '') {
+        throw createAppError(400, 'Parameter ' + name + ' wajib diisi.');
+      }
+
+      return value;
+    }
+  };
+}
+
+/**
+ * Membaca event menjadi request ternormalisasi.
+ *
+ * @param {Object} event Event Apps Script.
+ * @param {string} method POST atau GET.
+ * @return {{action: string, token: string, warehouse: string, params: Object}}
+ */
+function parseRequest_(event, method) {
+  const source = event || {};
+  const query = source.parameter || {};
+  let body = {};
+
+  if (method === 'POST' && source.postData && source.postData.contents) {
+    try {
+      body = JSON.parse(source.postData.contents);
+    } catch (error) {
+      throw createAppError(400, 'Payload JSON tidak valid.');
+    }
+
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw createAppError(400, 'Payload JSON harus berupa objek.');
+    }
+  }
+
+  const params = Object.assign({}, query, body);
+  const nested = params.payload;
+
+  if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+    Object.keys(nested).forEach(function (key) {
+      if (!Object.prototype.hasOwnProperty.call(params, key)) {
+        params[key] = nested[key];
+      }
+    });
+  } else if (typeof nested === 'string' && nested.trim() !== '') {
+    let parsed;
+
+    try {
+      parsed = JSON.parse(nested);
+    } catch (error) {
+      throw createAppError(400, 'Parameter payload bukan JSON yang valid.');
+    }
+
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw createAppError(400, 'Parameter payload harus berupa objek JSON.');
+    }
+
+    Object.keys(parsed).forEach(function (key) {
+      if (!Object.prototype.hasOwnProperty.call(params, key)) {
+        params[key] = parsed[key];
+      }
+    });
+  }
+
+  const action = String(params.action == null ? '' : params.action).trim().toUpperCase();
+
+  if (!action) {
+    throw createAppError(400, 'Parameter action wajib diisi.');
+  }
+
+  return {
+    action: action,
+    token: typeof params.token === 'string' ? params.token.trim() : '',
+    warehouse: typeof params.warehouse === 'string' ? params.warehouse.trim().toUpperCase() : '',
+    params: params
+  };
+}
+
+/**
+ * @param {string} message Pesan sukses.
+ * @param {*} data Data hasil handler.
+ * @return {{status: string, code: number, message: string, data: *}}
+ */
+function buildSuccessResponse_(message, data) {
+  return {
+    status: 'success',
+    code: 200,
+    message: message,
+    data: data === undefined ? null : data
+  };
+}
+
+/**
+ * Mengubah error apa pun menjadi response error standar tanpa membocorkan
+ * stack trace ke client.
+ *
+ * @param {Error} error Error yang tertangkap.
+ * @return {{status: string, code: number, message: string, data: *}}
+ */
+function toErrorResponse_(error) {
+  if (error && error.isAppError === true) {
+    if (error.code >= 500) {
+      console.error(error.stack || error.message);
+    }
+
+    return {
+      status: 'error',
+      code: Number(error.code) || 500,
+      message: error.message || 'Terjadi kesalahan.',
+      data: error.data === undefined ? null : error.data
+    };
+  }
+
+  console.error(error && error.stack ? error.stack : String(error));
+
+  return {
+    status: 'error',
+    code: 500,
+    message: 'Terjadi kesalahan internal pada server.',
+    data: null
+  };
+}
+
+/**
+ * @param {Object} payload Body response.
+ * @return {TextOutput} Output JSON.
+ */
+function createJsonResponse_(payload) {
+  return ContentService
+    .createTextOutput(JSON.stringify(payload))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+/* --------------------------------------------------------------------------
+ * Route inti Tahap 1
+ * ------------------------------------------------------------------------ */
+
+registerRoute('LOGIN', {
+  isPublic: true,
+  requireWarehouse: false,
+  requiredRole: null,
+  successMessage: 'Login berhasil.',
+  handler: function (context) {
+    const targetWarehouse = context.get('targetWarehouse') || context.warehouse;
+    return AuthService.login(
+      context.get('username'),
+      context.get('pinHash'),
+      targetWarehouse
+    );
+  }
+});
+
+registerRoute('LOGOUT', {
+  requireWarehouse: false,
+  requiredRole: null,
+  successMessage: 'Logout berhasil.',
+  handler: function (context) {
+    return AuthService.logout(context.token);
+  }
+});
+
+registerRoute('GET_MASTER_DATA', {
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Master data berhasil dimuat.',
+  handler: function () {
+    const items = getMasterData();
+    return { items: items, total: items.length };
+  }
+});
+
+/* --------------------------------------------------------------------------
+ * Modul 1 — Inbound
+ * ------------------------------------------------------------------------ */
+
+registerRoute('INBOUND_PENDING', {
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Daftar inbound berhasil dimuat.',
+  handler: function (context) {
+    return InboundService.getInboundList(context);
+  }
+});
+
+registerRoute('INBOUND_LIST', {
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Daftar inbound berhasil dimuat.',
+  handler: function (context) {
+    return InboundService.getInboundList(context);
+  }
+});
+
+registerRoute('INBOUND_PUTAWAY', {
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Putaway inbound berhasil diproses.',
+  handler: function (context) {
+    return InboundService.putawayInbound(context);
+  }
+});
+
+/* --------------------------------------------------------------------------
+ * Modul 2 — Outbound
+ * ------------------------------------------------------------------------ */
+
+registerRoute('OUTBOUND_LIST', {
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Daftar outbound berhasil dimuat.',
+  handler: function (context) {
+    return OutboundService.getOutboundList(context);
+  }
+});
+
+registerRoute('OUTBOUND_SUMMARY', {
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Ringkasan outbound berhasil dimuat.',
+  handler: function (context) {
+    return OutboundService.getOutboundSummary(context);
+  }
+});
+
+registerRoute('OUTBOUND_PICKING', {
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Order picking berhasil dibuat.',
+  handler: function (context) {
+    return OutboundService.createPicking(context);
+  }
+});
+
+registerRoute('OUTBOUND_DISPATCH', {
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Outbound berhasil didispatch.',
+  handler: function (context) {
+    return OutboundService.dispatchOutbound(context);
+  }
+});
+
+registerRoute('OUTBOUND_DELIVERED', {
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Konfirmasi delivery berhasil disimpan.',
+  handler: function (context) {
+    return OutboundService.confirmDelivery(context);
+  }
+});
+
+registerRoute('OUTBOUND_UPDATE_DATES', {
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Tanggal order outbound berhasil diperbarui.',
+  handler: function (context) {
+    return OutboundService.updateOutboundDates(context);
+  }
+});
+
+/**
+ * Tarik Sales Order: Full Upsert & Reconcile Staging_Order_Sales -> Outbound_Log.
+ * Data hasil handler memuat rincian insertedCount, updatedCount, deletedCount,
+ * skippedShippedCount, dan message yang ditampilkan langsung oleh WebApp.
+ */
+registerRoute('OUTBOUND_UPDATE_STATUS', {
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Status outbound berhasil diperbarui.',
+  handler: function (context) {
+    return OutboundService.updateOutboundStatus(context);
+  }
+});
+
+registerRoute('OUTBOUND_BATCH_STATUS', {
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Status batch outbound berhasil diperbarui.',
+  handler: function (context) {
+    return OutboundService.updateOutboundBatchStatus(context);
+  }
+});
+
+registerRoute('OUTBOUND_SYNC_STAGING', {
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Sinkronisasi Sales Order selesai.',
+  handler: function (context) {
+    return OutboundService.syncStagingOutbound(context);
+  }
+});
+
+registerRoute('OUTLET_LEADTIME_LIST', {
+  requiredRole: 'STAFF',
+  requireWarehouse: false,
+  successMessage: 'Daftar lead time outlet berhasil dimuat.',
+  handler: function (context) {
+    return OutboundService.getOutletLeadTimeList(context);
+  }
+});
+
+registerRoute('OUTLET_LEADTIME_SAVE', {
+  requiredRole: 'STAFF',
+  requireWarehouse: false,
+  successMessage: 'Master lead time outlet berhasil disimpan.',
+  handler: function (context) {
+    return OutboundService.saveOutletLeadTime(context);
+  }
+});
+
+registerRoute('OUTBOUND_RECALC_OTD', {
+  requiredRole: 'SUPERVISOR',
+  requireWarehouse: true,
+  successMessage: 'Perhitungan ulang target kirim dan Status_OTD selesai.',
+  handler: function (context) {
+    return OutboundService.recalcOutboundOtd(context);
+  }
+});
+
+/**
+ * Referensi tujuan Outbound gabungan Master_Outlet + HR_Watchlist_Cabang aktif
+ * + histori Outbound_Log. Dipakai form picking untuk mencegah nama tujuan ganda.
+ */
+registerRoute('OUTBOUND_DESTINATION_LIST', {
+  requiredRole: 'STAFF',
+  requireWarehouse: false,
+  successMessage: 'Referensi tujuan outbound berhasil dimuat.',
+  handler: function (context) {
+    return HRService.getOutboundDestinationList(context);
+  }
+});
+
+/* --------------------------------------------------------------------------
+ * Modul HR — Monitoring Pengiriman Cabang Baru (publik, tanpa token)
+ * ------------------------------------------------------------------------ */
+
+registerRoute('HR_CABANG_DASHBOARD', {
+  isPublic: true,
+  requireWarehouse: false,
+  requiredRole: null,
+  successMessage: 'Dashboard pengiriman cabang baru berhasil dimuat.',
+  handler: function (context) {
+    return HRService.getHrCabangDashboard(context);
+  }
+});
+
+registerRoute('HR_WATCHLIST_SAVE', {
+  isPublic: false,
+  requireWarehouse: false,
+  requiredRole: 'SUPERVISOR',
+  successMessage: 'Watchlist cabang baru berhasil disimpan.',
+  handler: function (context) {
+    return HRService.saveHrWatchlist(context);
+  }
+});
+
+registerRoute('HR_WATCHLIST_TOGGLE', {
+  isPublic: false,
+  requireWarehouse: false,
+  requiredRole: 'SUPERVISOR',
+  successMessage: 'Status pantauan cabang berhasil diperbarui.',
+  handler: function (context) {
+    return HRService.toggleHrWatchlist(context);
+  }
+});
+
+/* --------------------------------------------------------------------------
+ * Modul 3 — Inventory
+ * ------------------------------------------------------------------------ */
+
+registerRoute('INVENTORY_LIST', {
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Data stok berhasil dimuat.',
+  handler: function (context) {
+    return InventoryService.getInventoryStock(context);
+  }
+});
+
+registerRoute('KARTU_STOK', {
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Kartu stok berhasil dimuat.',
+  handler: function (context) {
+    return InventoryService.getStockCard(context);
+  }
+});
+
+registerRoute('INVENTORY_CARD', {
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Kartu stok berhasil dimuat.',
+  handler: function (context) {
+    return InventoryService.getStockCard(context);
+  }
+});
+
+registerRoute('TRANSFER_GUDANG', {
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Transfer antar gudang berhasil diproses.',
+  handler: function (context) {
+    return InventoryService.transferAntarGudang(context);
+  }
+});
+
+registerRoute('INVENTORY_TRANSFER', {
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Transfer antar gudang berhasil diproses.',
+  handler: function (context) {
+    return InventoryService.transferAntarGudang(context);
+  }
+});
+
+registerRoute('INVENTORY_REBUILD', {
+  requiredRole: 'SUPERVISOR',
+  requireWarehouse: false,
+  successMessage: 'Kartu Stok dan Stok Gudang berhasil direbuild dari log sumber.',
+  handler: function (context) {
+    const explicit = normalizeText_(context.get('targetEntitas'));
+    const requestedWarehouse = normalizeText_(context.get('warehouse'));
+
+    return InventoryService.rebuildInventoryFromSourceLogs(
+      explicit || requestedWarehouse || null
+    );
+  }
+});
+
+registerRoute('OUTBOUND_RECONCILE', {
+  requiredRole: 'SUPERVISOR',
+  requireWarehouse: false,
+  successMessage: 'Rekonsiliasi outbound selesai.',
+  handler: function (context) {
+    const warehouse = normalizeText_(context.get('warehouse'));
+    const rawDryRun = context.get('dryRun');
+    const dryRun = rawDryRun === true || normalizeText_(rawDryRun).toUpperCase() === 'TRUE';
+    const options = { dryRun: dryRun };
+
+    if (warehouse) {
+      return OutboundService.reconcileWarehouseOutbound(warehouse, options);
+    }
+
+    return OPERATIONAL_WAREHOUSE_CODES.map(function (code) {
+      return OutboundService.reconcileWarehouseOutbound(code, options);
+    });
+  }
+});
+
+/* --------------------------------------------------------------------------
+ * Modul 4 — Stock Opname
+ * ------------------------------------------------------------------------ */
+
+registerRoute('OPNAME_REFRESH_STOK_SISTEM', {
+  requiredRole: 'SUPERVISOR',
+  requireWarehouse: true,
+  successMessage: 'Stok_Sistem Stock Opname berhasil disegarkan dari Stok_Gudang.',
+  handler: function (context) {
+    return OpnameService.refreshOpnameStokSistem(context);
+  }
+});
+
+registerRoute('OPNAME_CREATE', {
+  requiredRole: 'SUPERVISOR',
+  requireWarehouse: true,
+  successMessage: 'Perintah Stock Opname berhasil dibuat.',
+  handler: function (context) {
+    return OpnameService.createOpnameOrder(context);
+  }
+});
+
+registerRoute('CANCEL_OPNAME', {
+  requiredRole: 'SUPERVISOR',
+  requireWarehouse: true,
+  successMessage: 'Perintah Stock Opname berhasil dibatalkan.',
+  handler: function (context) {
+    return OpnameService.cancelOpnameOrder(context);
+  }
+});
+
+registerRoute('OPNAME_PENDING', {
+  requiredRole: 'SUPERVISOR',
+  requireWarehouse: true,
+  successMessage: 'Daftar Stock Opname pending berhasil dimuat.',
+  handler: function (context) {
+    return OpnameService.getPendingOpname(context);
+  }
+});
+
+registerRoute('OPNAME_DECISION', {
+  requiredRole: 'SUPERVISOR',
+  requireWarehouse: true,
+  successMessage: 'Keputusan Stock Opname berhasil disimpan.',
+  handler: function (context) {
+    return OpnameService.approveOrRejectOpname(context);
+  }
+});
+
+registerRoute('SYNC_SO_APPSHEET', {
+  requiredRole: 'SUPERVISOR',
+  requireWarehouse: true,
+  successMessage: 'Sinkronisasi Stock Opname AppSheet berhasil.',
+  handler: function (context) {
+    return OpnameService.syncOpnameFromAppSheet(context);
+  }
+});
+
+registerRoute('SO_DASHBOARD_SUMMARY', {
+  requiredRole: 'SUPERVISOR',
+  requireWarehouse: false,
+  successMessage: 'Rekap Stock Opname berhasil dimuat.',
+  handler: function (context) { return OpnameService.getSoDashboardSummary(context); }
+});
+
+registerRoute('SO_DASHBOARD_DECISION', {
+  requiredRole: 'SUPERVISOR',
+  requireWarehouse: false,
+  successMessage: 'Keputusan sesi Stock Opname berhasil disimpan.',
+  handler: function (context) { return OpnameService.decideSoDashboardSession(context); }
+});
+
+/* --------------------------------------------------------------------------
+ * Modul 5 — Manajemen Pengguna (DB_MASTER, khusus SUPERVISOR)
+ * ------------------------------------------------------------------------ */
+
+registerRoute('USERS_LIST', {
+  requiredRole: 'SUPERVISOR',
+  requireWarehouse: false,
+  successMessage: 'Daftar pengguna berhasil dimuat.',
+  handler: function (context) {
+    return UserService.getUsersList(context);
+  }
+});
+
+registerRoute('USERS_CREATE', {
+  requiredRole: 'SUPERVISOR',
+  requireWarehouse: false,
+  successMessage: 'Pengguna baru berhasil dibuat.',
+  handler: function (context) {
+    return UserService.createUser(context);
+  }
+});
+
+registerRoute('USERS_UPDATE', {
+  requiredRole: 'SUPERVISOR',
+  requireWarehouse: false,
+  successMessage: 'Data pengguna berhasil diperbarui.',
+  handler: function (context) {
+    return UserService.updateUser(context);
+  }
+});
+
+/* --------------------------------------------------------------------------
+ * Modul Arsip Bulanan — snapshot spreadsheet ke Drive (khusus SUPERVISOR)
+ * ------------------------------------------------------------------------ */
+
+registerRoute('ARCHIVE_LIST', {
+  requiredRole: 'SUPERVISOR',
+  requireWarehouse: false,
+  successMessage: 'Daftar arsip bulanan berhasil dimuat.',
+  handler: function (context) {
+    return archiveList(context);
+  }
+});
+
+registerRoute('RUN_MONTHLY_ARCHIVE', {
+  requiredRole: 'SUPERVISOR',
+  requireWarehouse: false,
+  successMessage: 'Proses arsip bulanan selesai dijalankan.',
+  handler: function (context) {
+    return runMonthlyArchiveJob({
+      periodeYYYYMM: context.get('periodeYYYYMM') || context.get('periode') || '',
+      dryRun: context.get('dryRun'),
+      dibuatOleh: (context.session && context.session.namaLengkap) || 'Sistem WMS'
+    });
+  }
+});
+
+registerRoute('ARCHIVE_TRIGGER_INSTALL', {
+  requiredRole: 'SUPERVISOR',
+  requireWarehouse: false,
+  successMessage: 'Trigger arsip bulanan berhasil dipasang.',
+  handler: function () {
+    return installMonthlyArchiveTrigger();
+  }
+});
+
+/* --------------------------------------------------------------------------
+ * Modul 6 — Pengajuan Pemesanan & Surat Kesepakatan
+ * ------------------------------------------------------------------------ */
+
+registerRoute('PROCUREMENT_LIST', {
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Daftar pengajuan pemesanan berhasil dimuat.',
+  handler: function (context) {
+    return ProcurementService.getProcurementList(context);
+  }
+});
+
+registerRoute('PROCUREMENT_CREATE', {
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Pengajuan pemesanan berhasil dibuat.',
+  handler: function (context) {
+    return ProcurementService.createProcurement(context);
+  }
+});
+
+registerRoute('PROCUREMENT_APPROVE', {
+  requiredRole: 'SUPERVISOR',
+  requireWarehouse: true,
+  successMessage: 'Keputusan pengajuan berhasil disimpan.',
+  handler: function (context) {
+    return ProcurementService.approveProcurement(context);
+  }
+});

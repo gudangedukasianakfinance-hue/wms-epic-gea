@@ -1,0 +1,1060 @@
+/**
+ * InboundService.gs
+ * ---------------------------------------------------------------------------
+ * Modul 1 — Inbound (Penerimaan / Putaway).
+ *
+ * Data RCV/QC dibuat oleh AppSheet. WebApp menampilkan seluruh transaksi
+ * inbound (PENDING_PUTAWAY maupun PUTAWAY_COMPLETED), terbaru di atas, lalu
+ * memposting stok aktif + karantina secara final untuk transaksi pending.
+ *
+ * Putaway mendukung kolom L (Lokasi_Rak) pada Inbound_Log:
+ *   lokasiRak parameter -> kolom L baris tersebut -> fallback "STAGING".
+ * Lokasi hasil resolusi selalu disimpan kembali ke kolom L.
+ * Kartu_Stok menjadi sumber kebenaran idempotensi, sebab AppSheet dapat
+ * mengubah status sebelum webhook mulai memperbarui saldo gudang.
+ */
+
+/**
+ * Skema kanonik tab Inbound_Log (A–L). Kolom L wajib Lokasi_Rak agar AppSheet
+ * dan WebApp menulis ke sel yang sama.
+ */
+const INBOUND_LOG_HEADERS = [
+  'ID_Inbound',
+  'Tanggal',
+  'No_PO_SJ',
+  'Supplier',
+  'Kode_SKU',
+  'Nama_Barang',
+  'Qty_RCV',
+  'Qty_QC_Pass',
+  'Qty_Karantina',
+  'Status_Inbound',
+  'Link_PDF',
+  'Lokasi_Rak'
+];
+
+const INBOUND_LOKASI_COLUMN = 12;
+
+/**
+ * Status yang dianggap "belum RCV/QC final" (masih boleh di-putaway).
+ * PENDING adalah alias kompatibilitas untuk baris rencana dari approval
+ * pengajuan; status kanonik AppSheet tetap PENDING_PUTAWAY.
+ */
+const INBOUND_PENDING_STATUSES = ['PENDING_PUTAWAY', 'PENDING'];
+
+/** Jumlah karantina valid dari seluruh log inbound untuk satu SKU. */
+function sumInboundQuarantineBySku_(inboundRecords, kodeSku) {
+  const skuKey = normalizeText_(kodeSku).toUpperCase();
+  return (inboundRecords.rows || []).reduce(function (sum, row) {
+    if (normalizeText_(row.record.Kode_SKU).toUpperCase() !== skuKey) return sum;
+    const status = normalizeText_(row.record.Status_Inbound).toUpperCase();
+    if (COMPLETED_INBOUND_STATUSES.indexOf(status) === -1) return sum;
+    return sum + Math.max(0, toNumber_(row.record.Qty_Karantina));
+  }, 0);
+}
+
+function sumInboundQuarantineExcludingId_(inboundRecords, kodeSku, idInbound) {
+  const skuKey = normalizeText_(kodeSku).toUpperCase();
+  const idKey = normalizeText_(idInbound).toUpperCase();
+  return (inboundRecords.rows || []).reduce(function (sum, row) {
+    if (normalizeText_(row.record.Kode_SKU).toUpperCase() !== skuKey || normalizeText_(row.record.ID_Inbound).toUpperCase() === idKey) return sum;
+    const status = normalizeText_(row.record.Status_Inbound).toUpperCase();
+    if (COMPLETED_INBOUND_STATUSES.indexOf(status) === -1) return sum;
+    return sum + Math.max(0, toNumber_(row.record.Qty_Karantina));
+  }, 0);
+}
+
+/**
+ * Kolom referensi kanonik/alias pada Kartu_Stok yang dipakai pagar idempotensi.
+ * Keterangan tidak termasuk karena berupa teks bebas: mencocokkannya dapat
+ * memblokir penulisan KARANTINA ketika baris INBOUND untuk ID yang sama sudah
+ * tercatat (kasus IN-20261123-023 / SKU 100031).
+ */
+const KARTU_STOK_REFERENCE_HEADERS = [
+  'Referensi_ID',
+  'ID_Referensi',
+  'Referensi',
+  'No_Ref',
+  'No_Referensi',
+  'ID_Transaksi',
+  'ID_Ref',
+  'Ref'
+];
+
+/**
+ * Memastikan tab Inbound_Log memiliki 12 kolom A–L dengan L = Lokasi_Rak.
+ *
+ * - Tab/header dibuat otomatis bila belum ada.
+ * - Header lain hanya diisi pada sel kosong sehingga kolom yang sudah dipakai
+ *   AppSheet tidak ditimpa atau diacak.
+ * - Bila sel L kosong, header Lokasi_Rak ditulis di L.
+ * - Bila L berisi header lain dan Lokasi_Rak belum ada, kolom disisipkan
+ *   sebelum L agar data lama bergeser ke M tanpa hilang.
+ *
+ * @param {Spreadsheet} spreadsheet Spreadsheet gudang EPIC/GEA.
+ * @return {Sheet} Tab Inbound_Log.
+ */
+function ensureInboundLogLayout_(spreadsheet) {
+  if (!spreadsheet) {
+    throw createAppError(500, 'Spreadsheet gudang tidak tersedia.');
+  }
+
+  const tabName = CONFIG.TABS.INBOUND_LOG;
+  let sheet = spreadsheet.getSheetByName(tabName);
+
+  if (!sheet) {
+    try {
+      sheet = spreadsheet.insertSheet(tabName);
+    } catch (error) {
+      sheet = spreadsheet.getSheetByName(tabName);
+      if (!sheet) throw error;
+    }
+  }
+
+  const lastRow = sheet.getLastRow();
+  const lastColumn = sheet.getLastColumn();
+
+  if (lastRow < 1 || lastColumn < 1) {
+    sheet.getRange(1, 1, 1, INBOUND_LOG_HEADERS.length).setValues([INBOUND_LOG_HEADERS]);
+    return sheet;
+  }
+
+  const headers = sheet
+    .getRange(1, 1, 1, Math.max(lastColumn, INBOUND_LOG_HEADERS.length))
+    .getDisplayValues()[0]
+    .map(function (header) {
+      return normalizeText_(header);
+    });
+
+  const lokasiIndex = headers.findIndex(function (header) {
+    return header.toUpperCase() === 'LOKASI_RAK';
+  });
+
+  if (normalizeText_(headers[INBOUND_LOKASI_COLUMN - 1]).toUpperCase() !== 'LOKASI_RAK') {
+    const currentLokasiColumn = normalizeText_(headers[INBOUND_LOKASI_COLUMN - 1]);
+
+    if (!currentLokasiColumn) {
+      // Kolom L kosong: aman menulis header langsung.
+      sheet.getRange(1, INBOUND_LOKASI_COLUMN).setValue('Lokasi_Rak');
+    } else if (lokasiIndex === -1) {
+      // L dipakai header lain: sisipkan agar header/data lama bergeser ke M.
+      let inserted = false;
+
+      try {
+        sheet.insertColumnBefore(INBOUND_LOKASI_COLUMN);
+        inserted = true;
+      } catch (error) {
+        inserted = false;
+      }
+
+      if (inserted) {
+        sheet.getRange(1, INBOUND_LOKASI_COLUMN).setValue('Lokasi_Rak');
+      }
+      // Jika penyisipan gagal, header L lama tidak ditimpa. Pembacaan tetap
+      // berbasis nama header sehingga data tidak salah dipetakan.
+    }
+    // Jika Lokasi_Rak sudah ada di kolom lain, biarkan agar tidak duplikat.
+  }
+
+  // Lengkapi header kanonik lain hanya pada sel kosong; jangan menimpa header
+  // atau memindahkan data yang sudah diisi AppSheet.
+  INBOUND_LOG_HEADERS.forEach(function (header, index) {
+    if (index === INBOUND_LOKASI_COLUMN - 1) return;
+
+    const current = normalizeText_(headers[index]);
+
+    if (current) return;
+
+    const existsElsewhere = headers.some(function (candidate) {
+      return candidate.toUpperCase() === header.toUpperCase();
+    });
+
+    if (!existsElsewhere) {
+      sheet.getRange(1, index + 1).setValue(header);
+    }
+  });
+
+  return sheet;
+}
+
+/**
+ * Menormalkan nama header sheet menjadi kunci pembanding: uppercase tanpa
+ * karakter non-alfanumerik (Referensi_ID -> REFERENSIID, No_Ref -> NOREF).
+ *
+ * @param {*} value Nama header.
+ * @return {string} Kunci header ternormalisasi.
+ */
+function normalizeSheetHeaderKey_(value) {
+  return normalizeText_(value).toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+/**
+ * Mencari baris Kartu_Stok yang sudah memuat referensi ID inbound.
+ *
+ * Pengecekan dibatasi pada kolom referensi kanonik (Referensi_ID dan aliasnya)
+ * dan dapat difilter menurut Jenis_Transaksi. Kolom Keterangan sengaja tidak
+ * dipakai: teks bebas dapat memuat ID dari transaksi lain dan pernah membuat
+ * KARANTINA diblokir hanya karena baris INBOUND sudah ada.
+ *
+ * @param {Spreadsheet} spreadsheet Spreadsheet gudang.
+ * @param {string} referenceId ID inbound (ID_Inbound).
+ * @param {string} [jenisTransaksi] Filter Jenis_Transaksi (INBOUND/KARANTINA).
+ * @return {Object|null} Baris Kartu_Stok yang cocok atau null.
+ */
+function findKartuStokReference_(spreadsheet, referenceId, jenisTransaksi) {
+  const reference = normalizeText_(referenceId).toUpperCase();
+  const wantedJenis = normalizeText_(jenisTransaksi).toUpperCase();
+
+  if (!reference) return null;
+
+  const records = readSheetRecords_(spreadsheet, CONFIG.TABS.KARTU_STOK);
+
+  if (!records || !records.sheet || records.headers.length === 0) return null;
+
+  const wantedKeys = {};
+  KARTU_STOK_REFERENCE_HEADERS.forEach(function (header) {
+    wantedKeys[normalizeSheetHeaderKey_(header)] = true;
+  });
+
+  const referenceColumns = records.headers.filter(function (header) {
+    if (!header) return false;
+    return wantedKeys[normalizeSheetHeaderKey_(header)] === true;
+  });
+
+  if (referenceColumns.length === 0) return null;
+
+  for (let i = 0; i < records.rows.length; i++) {
+    const row = records.rows[i];
+    const record = row.record;
+
+    if (wantedJenis && normalizeText_(record.Jenis_Transaksi).toUpperCase() !== wantedJenis) continue;
+
+    for (let j = 0; j < referenceColumns.length; j++) {
+      if (normalizeText_(record[referenceColumns[j]]).toUpperCase() === reference) {
+        return row;
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Menyimpan status PUTAWAY_COMPLETED dan Lokasi_Rak hasil resolusi ke baris
+ * Inbound_Log. Hanya kolom yang berubah yang ditulis.
+ *
+ * @param {Object} records Hasil getRequiredSheetRecords_ tab Inbound_Log.
+ * @param {Object} inboundRow Baris inbound (rowNumber + record).
+ * @param {string} lokasiRak Lokasi rak hasil resolusi.
+ * @param {Object} [extraFields] Kolom tambahan, mis. { Link_PDF: url }.
+ * @return {Object} Field yang benar-benar ditulis.
+ */
+function persistInboundCompletion_(records, inboundRow, lokasiRak, extraFields) {
+  const updates = {};
+  const currentStatus = normalizeText_(inboundRow.record.Status_Inbound).toUpperCase();
+
+  if (currentStatus !== 'PUTAWAY_COMPLETED') {
+    updates.Status_Inbound = 'PUTAWAY_COMPLETED';
+  }
+
+  if (records.headerIndex.Lokasi_Rak !== undefined && records.headerIndex.Lokasi_Rak !== null) {
+    if (normalizeText_(inboundRow.record.Lokasi_Rak) !== lokasiRak) {
+      updates.Lokasi_Rak = lokasiRak;
+    }
+  }
+
+  if (extraFields && typeof extraFields === 'object') {
+    Object.keys(extraFields).forEach(function (header) {
+      updates[header] = extraFields[header];
+    });
+  }
+
+  if (Object.keys(updates).length > 0) {
+    updateRecordFields_(records, inboundRow.rowNumber, updates);
+  }
+
+  return updates;
+}
+
+/**
+ * Daftar seluruh transaksi inbound valid pada gudang aktif, terbaru di atas.
+ *
+ * @param {Object} ctx Context router (wajib memiliki ctx.warehouse).
+ * @return {{warehouse: string, items: Array<Object>, total: number, pendingCount: number, completedCount: number}}
+ */
+function getInboundList(ctx) {
+  const warehouse = resolveWarehouse_(ctx);
+  const spreadsheet = getWarehouseSpreadsheet_(warehouse);
+
+  ensureInboundLogLayout_(spreadsheet);
+  const records = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.INBOUND_LOG);
+  const tanggalColumn = records.headerIndex.Tanggal;
+
+  // Nilai mentah Tanggal dipakai agar pengurutan tetap akurat untuk sel Date.
+  const timeByRow = {};
+  const lastRow = records.sheet.getLastRow();
+
+  if (tanggalColumn !== undefined && lastRow > 1) {
+    records.sheet.getRange(2, tanggalColumn + 1, lastRow - 1, 1).getValues()
+      .forEach(function (row, index) {
+        timeByRow[index + 2] = inboundSortTime_(row[0]);
+      });
+  }
+
+  const entries = records.rows.filter(function (row) {
+    const idInbound = normalizeText_(row.record.ID_Inbound);
+    return idInbound !== '' && !/^#(?:REF!|N\/A|ERROR!|VALUE!|DIV\/0!)$/i.test(idInbound);
+  });
+
+  entries.sort(function (a, b) {
+    const timeA = timeByRow[a.rowNumber] || 0;
+    const timeB = timeByRow[b.rowNumber] || 0;
+    if (timeA !== timeB) return timeB - timeA;
+    return b.rowNumber - a.rowNumber;
+  });
+
+  let pendingCount = 0;
+  let completedCount = 0;
+
+  entries.forEach(function (row) {
+    const status = normalizeText_(row.record.Status_Inbound).toUpperCase();
+    if (INBOUND_PENDING_STATUSES.indexOf(status) !== -1) pendingCount++;
+    else if (COMPLETED_INBOUND_STATUSES.indexOf(status) !== -1) completedCount++;
+  });
+
+  return {
+    warehouse: warehouse,
+    items: entries.map(function (row) {
+      return row.record;
+    }),
+    total: entries.length,
+    pendingCount: pendingCount,
+    completedCount: completedCount
+  };
+}
+
+/**
+ * Alias kompatibilitas: dahulu hanya mengembalikan transaksi PENDING_PUTAWAY.
+ * Kini meneruskan seluruh daftar inbound agar frontend dapat menampilkan riwayat.
+ *
+ * @param {Object} ctx Context router.
+ * @return {{warehouse: string, items: Array<Object>, total: number, pendingCount: number, completedCount: number}}
+ */
+function getPendingPutaway(ctx) {
+  return getInboundList(ctx);
+}
+
+/**
+ * Mengubah nilai Tanggal (Date, serial number, atau teks) menjadi milidetik
+ * untuk pengurutan. Nilai kosong/tidak valid menjadi 0.
+ *
+ * @param {*} value Nilai mentah sel Tanggal.
+ * @return {number} Nilai waktu yang dapat dibandingkan.
+ */
+function inboundSortTime_(value) {
+  if (value instanceof Date && !isNaN(value.getTime())) {
+    return value.getTime();
+  }
+
+  if (typeof value === 'number' && isFinite(value)) {
+    return Math.round((value - 25569) * 86400 * 1000);
+  }
+
+  const text = normalizeText_(value);
+
+  if (!text) return 0;
+
+  let match = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+
+  if (match) {
+    return Date.UTC(
+      Number(match[1]), Number(match[2]) - 1, Number(match[3]),
+      Number(match[4] || 0), Number(match[5] || 0), Number(match[6] || 0)
+    );
+  }
+
+  match = text.match(/^(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+
+  if (match) {
+    const first = Number(match[1]);
+    const second = Number(match[2]);
+    const day = first > 12 ? first : (second > 12 ? second : first);
+    const month = first > 12 ? second : (second > 12 ? first : second);
+
+    return Date.UTC(
+      Number(match[3]), month - 1, day,
+      Number(match[4] || 0), Number(match[5] || 0), Number(match[6] || 0)
+    );
+  }
+
+  const parsed = new Date(text);
+  return isNaN(parsed.getTime()) ? 0 : parsed.getTime();
+}
+
+/**
+ * Finalisasi putaway:
+ *  - Qty_QC_Pass     -> Stok_Aktif
+ *  - Qty_Karantina   -> Stok_Karantina
+ *  - Qty_QC_Pass > 0 -> baris INBOUND pada Kartu_Stok
+ *  - Status_Inbound  -> PUTAWAY_COMPLETED
+ *
+ * @param {Object} ctx Context router.
+ * @return {Object} Ringkasan hasil putaway.
+ */
+function executePutaway(ctx) {
+  const lock = LockService.getScriptLock();
+  try {
+  if (!lock.tryLock(15000)) throw createAppError(409, 'Transaksi stok lain sedang diproses. Coba lagi beberapa saat.');
+  const warehouse = resolveWarehouse_(ctx);
+  const idInbound = normalizeText_(getRequiredParam_(ctx, 'idInbound'));
+  const requestedLokasiRak = normalizeText_(getOptionalParam_(ctx, 'lokasiRak'));
+  const pdfBase64 = normalizeText_(getOptionalParam_(ctx, 'fileBase64')) || normalizeText_(getOptionalParam_(ctx, 'pdfBase64'));
+  const pdfFileName = normalizeText_(getOptionalParam_(ctx, 'fileName') || getOptionalParam_(ctx, 'pdfFileName'));
+  const spreadsheet = getWarehouseSpreadsheet_(warehouse);
+
+  ensureInboundLogLayout_(spreadsheet);
+  const inboundRecords = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.INBOUND_LOG);
+  const inboundRow = findRowByValue_(inboundRecords, 'ID_Inbound', idInbound, true);
+
+  if (!inboundRow) {
+    throw createAppError(400, 'Transaksi inbound tidak ditemukan: ' + idInbound);
+  }
+
+  let status = normalizeText_(inboundRow.record.Status_Inbound).toUpperCase();
+  const kodeSku = normalizeText_(inboundRow.record.Kode_SKU);
+  const namaBarangTersimpan = normalizeText_(inboundRow.record.Nama_Barang);
+
+  // Kolom L (Lokasi_Rak) pada Inbound_Log menjadi sumber utama ketika
+  // webhook/AppSheet tidak mengirim lokasiRak. Fallback terakhir: STAGING.
+  const lokasiRak = requestedLokasiRak ||
+    normalizeText_(inboundRow.record.Lokasi_Rak) ||
+    'STAGING';
+
+  if (INBOUND_PENDING_STATUSES.indexOf(status) === -1 &&
+      COMPLETED_INBOUND_STATUSES.indexOf(status) === -1) {
+    throw createAppError(400, 'Transaksi inbound ' + idInbound + ' tidak berada pada status PENDING_PUTAWAY maupun status selesai yang dikenal.');
+  }
+
+  if (!kodeSku) {
+    throw createAppError(400, 'Transaksi inbound ' + idInbound + ' tidak memiliki Kode_SKU.');
+  }
+
+  const qtyQcPass = toNumber_(inboundRow.record.Qty_QC_Pass);
+  const qtyKarantina = toNumber_(inboundRow.record.Qty_Karantina);
+
+  if (qtyQcPass < 0 || qtyKarantina < 0) {
+    throw createAppError(400, 'Kuantitas QC/karantina pada transaksi ' + idInbound + ' tidak valid.');
+  }
+
+  // Idempotensi per jenis transaksi: baris INBOUND tidak boleh memblokir
+  // penulisan KARANTINA untuk ID yang sama (dan sebaliknya).
+  const hasInboundMutation = !!findKartuStokReference_(spreadsheet, idInbound, 'INBOUND');
+  const hasQuarantineMutation = !!findKartuStokReference_(spreadsheet, idInbound, 'KARANTINA');
+  const needsInbound = qtyQcPass > 0 && !hasInboundMutation;
+  const needsQuarantine = qtyKarantina > 0 && !hasQuarantineMutation;
+
+  if (!needsInbound && !needsQuarantine &&
+      (COMPLETED_INBOUND_STATUSES.indexOf(status) !== -1 || hasInboundMutation || hasQuarantineMutation)) {
+    return inboundPutawayAlreadyCompleted_(warehouse, spreadsheet, {
+      idInbound: idInbound, kodeSku: kodeSku, namaBarang: namaBarangTersimpan, lokasiRak: lokasiRak
+    });
+  }
+
+  const namaBarang = namaBarangTersimpan || resolveItemName_(kodeSku, '');
+  const stock = getStockSnapshot_(spreadsheet, kodeSku);
+  const saldoAwal = stock.saldoAwal;
+  // Stok aktif hanya bertambah bila mutasi INBOUND benar-benar perlu ditulis.
+  const saldoAkhir = saldoAwal + (needsInbound ? qtyQcPass : 0);
+  const karantinaAkhir = sumInboundQuarantineExcludingId_(inboundRecords, kodeSku, idInbound) + qtyKarantina;
+  const timestamp = currentTimestamp_();
+
+  if (stock.row) {
+    updateRecordFields_(stock.records, stock.row.rowNumber, {
+      ID_Gudang: warehouse,
+      Nama_Barang: namaBarang || stock.namaBarang,
+      Lokasi_Rak: lokasiRak,
+      Stok_Aktif: saldoAkhir,
+      Stok_Karantina: karantinaAkhir,
+      Last_Update: timestamp
+    });
+  } else {
+    appendRecordToRecords_(stock.records, {
+      ID_Gudang: warehouse,
+      Kode_SKU: kodeSku,
+      Nama_Barang: namaBarang,
+      Lokasi_Rak: lokasiRak,
+      Stok_Aktif: saldoAkhir,
+      Stok_Karantina: karantinaAkhir,
+      Last_Update: timestamp
+    });
+  }
+
+  let idMutasi = null;
+  const tanggalSumber = normalizeText_(inboundRow.record.Tanggal);
+
+  if (needsInbound) {
+    const mutation = appendKartuStok_(warehouse, {
+      kodeSku: kodeSku,
+      referensiId: idInbound,
+      jenisTransaksi: 'INBOUND',
+      tanggal: tanggalSumber,
+      saldoAwal: saldoAwal,
+      qtyMasuk: qtyQcPass,
+      qtyKeluar: 0,
+      saldoAkhir: saldoAkhir,
+      pic: getSessionPic_(ctx)
+    });
+
+    idMutasi = mutation.idMutasi;
+  }
+
+  // Catat karantina ke Kartu_Stok jika Qty_Karantina > 0.
+  // Saldo kartu tetap mengikuti Stok_Aktif: karantina TIDAK menambah saldo aktif.
+  if (needsQuarantine) {
+    const saldoAwalKartu = saldoAwal;
+
+    appendKartuStok_(warehouse, {
+      kodeSku: kodeSku,
+      referensiId: idInbound,
+      jenisTransaksi: 'KARANTINA',
+      tanggal: tanggalSumber,
+      saldoAwal: saldoAwalKartu,
+      qtyMasuk: qtyKarantina,
+      qtyKeluar: 0,
+      saldoAkhir: saldoAwalKartu,
+      pic: getSessionPic_(ctx)
+    });
+  }
+
+  // Stok_Karantina sudah ditulis sekali di blok update Stok_Gudang di atas
+  // memakai karantinaAkhir = SUM(Qty_Karantina) semua baris Inbound_Log valid
+  // untuk SKU ini (baris saat ini dihitung sebagai final). Jangan hitung ulang
+  // dari status lama: status Inbound_Log baru diubah ke PUTAWAY_COMPLETED di
+  // bawah, sehingga pembacaan kedua akan menghasilkan 0 dan merusak akumulasi.
+
+  const inboundUpdate = { Status_Inbound: 'PUTAWAY_COMPLETED' };
+
+  // Simpan kembali lokasi rak hasil resolusi ke kolom L agar baris Inbound_Log
+  // tetap konsisten meskipun webhook tidak mengirim lokasiRak.
+  if (inboundRecords.headerIndex.Lokasi_Rak !== undefined && inboundRecords.headerIndex.Lokasi_Rak !== null) {
+    inboundUpdate.Lokasi_Rak = lokasiRak;
+  }
+
+  if (pdfBase64 && pdfFileName) {
+    inboundUpdate.Link_PDF = savePdfFile_(warehouse, pdfBase64, pdfFileName).getUrl();
+  }
+  updateRecordFields_(inboundRecords, inboundRow.rowNumber, inboundUpdate);
+
+  return {
+    warehouse: warehouse,
+    idInbound: idInbound,
+    kodeSku: kodeSku,
+    namaBarang: namaBarang,
+    lokasiRak: lokasiRak,
+    saldoAwal: saldoAwal,
+    qtyMasuk: needsInbound ? qtyQcPass : 0,
+    qtyKarantina: qtyKarantina,
+    saldoAkhir: saldoAkhir,
+    stokKarantinaAkhir: karantinaAkhir,
+    idMutasi: idMutasi,
+    status: 'PUTAWAY_COMPLETED',
+    alreadyProcessed: false,
+    idempotent: false
+  };
+  } finally {
+    try { lock.releaseLock(); } catch (e) {}
+  }
+}
+
+/**
+ * Ringkasan idempoten untuk putaway yang sudah pernah diproses.
+ *
+ * Tidak ada stok, kartu stok, atau kolom Inbound_Log yang diubah. Snapshot
+ * stok hanya dibaca untuk pelaporan (best-effort) agar retry webhook AppSheet
+ * tetap sukses tanpa memproses stok dua kali.
+ *
+ * @param {string} warehouse Kode gudang EPIC/GEA.
+ * @param {Spreadsheet} spreadsheet Spreadsheet gudang.
+ * @param {{idInbound: string, kodeSku: string, namaBarang: string, lokasiRak: string}} summary Data baris inbound.
+ * @return {Object} Ringkasan putaway idempoten.
+ */
+function inboundPutawayAlreadyCompleted_(warehouse, spreadsheet, summary) {
+  let saldoAktif = 0;
+  let stokKarantina = 0;
+
+  if (summary.kodeSku) {
+    try {
+      const stock = getStockSnapshot_(spreadsheet, summary.kodeSku);
+      saldoAktif = stock.saldoAwal;
+      stokKarantina = stock.stokKarantina;
+    } catch (error) {
+      // Snapshot bersifat informatif; kegagalan baca tidak boleh membuat retry gagal.
+    }
+  }
+
+  return {
+    warehouse: warehouse,
+    idInbound: summary.idInbound,
+    kodeSku: summary.kodeSku,
+    namaBarang: summary.namaBarang,
+    lokasiRak: summary.lokasiRak,
+    saldoAwal: saldoAktif,
+    qtyMasuk: 0,
+    qtyKarantina: 0,
+    saldoAkhir: saldoAktif,
+    stokKarantinaAkhir: stokKarantina,
+    idMutasi: null,
+    status: 'PUTAWAY_COMPLETED',
+    message: 'Sudah diproses sebelumnya',
+    alreadyProcessed: true,
+    idempotent: true
+  };
+}
+
+/**
+ * Entry point semantik untuk putaway inbound.
+ *
+ * Dipakai routing INBOUND_PUTAWAY (WebApp maupun webhook AppSheet) dan
+ * meneruskan seluruh perilaku ke executePutaway, termasuk validasi idempoten.
+ *
+ * @param {Object} ctx Context router.
+ * @return {Object} Ringkasan hasil putaway.
+ */
+function putawayInbound(ctx) {
+  return executePutaway(ctx);
+}
+
+/**
+ * Sinkronisasi massal inbound yang lebih dulu ditandai selesai oleh AppSheet.
+ * Referensi pada Kartu_Stok menjadi pagar idempotensi selama seluruh batch.
+ *
+ * @param {string} dbId ID spreadsheet gudang atau kode EPIC/GEA.
+ * @param {string} userEmail PIC pencatat mutasi.
+ * @return {{syncedCount: number, processedIds: Array<string>}}
+ */
+function syncCompletedPutawayFromSheet(dbId, userEmail) {
+  const lock = LockService.getScriptLock();
+
+  try {
+    if (!lock.tryLock(15000)) {
+      throw createAppError(503, 'Sinkronisasi putaway sedang berjalan. Coba lagi beberapa saat.');
+    }
+
+    let warehouse = '';
+    let spreadsheet;
+    const requestedDbId = normalizeText_(dbId);
+    OPERATIONAL_WAREHOUSE_CODES.some(function (code) {
+      const config = getWarehouseConfig(code);
+      if (requestedDbId.toUpperCase() === code || requestedDbId === config.sheetId) {
+        warehouse = code;
+        spreadsheet = SpreadsheetApp.openById(config.sheetId);
+        return true;
+      }
+      return false;
+    });
+
+    if (!spreadsheet) {
+      throw createAppError(400, 'dbId gudang operasional tidak valid.');
+    }
+
+    const inboundSheet = ensureInboundLogLayout_(spreadsheet);
+    const inboundRecords = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.INBOUND_LOG);
+    const kartuRecords = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.KARTU_STOK);
+    const kartuSheet = kartuRecords.sheet;
+    const stokRecords = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.STOK_GUDANG);
+    const stokSheet = stokRecords.sheet;
+    const inboundLastRow = inboundSheet.getLastRow();
+    const inboundValues = inboundLastRow > 1
+      ? inboundSheet.getRange(2, 1, inboundLastRow - 1, 12).getValues()
+      : [];
+    const recordedRefs = new Set();
+    const recordedByType = {};
+    const referenceColumns = kartuRecords.headers
+      .map(function (header, index) {
+        return KARTU_STOK_REFERENCE_HEADERS.some(function (candidate) {
+          return normalizeSheetHeaderKey_(candidate) === normalizeSheetHeaderKey_(header);
+        }) ? index : -1;
+      })
+      .filter(function (index) { return index >= 0; });
+    const keteranganColumn = kartuRecords.headers
+      .map(function (header, index) {
+        return normalizeSheetHeaderKey_(header) === normalizeSheetHeaderKey_('Keterangan') ? index : -1;
+      })
+      .filter(function (index) { return index >= 0; })[0];
+    const kartuLastRow = kartuSheet.getLastRow();
+
+    if (kartuLastRow > 1 && referenceColumns.length) {
+      const kartuValues = kartuSheet.getRange(2, 1, kartuLastRow - 1, kartuRecords.headers.length).getDisplayValues();
+      kartuValues.forEach(function (row) {
+        const jenisIndex = kartuRecords.headerIndex.Jenis_Transaksi;
+        const jenisKey = jenisIndex === undefined ? '' : normalizeText_(row[jenisIndex]).toUpperCase();
+        const typedReferences = [];
+
+        if (referenceColumns.length && (jenisKey === 'INBOUND' || jenisKey === 'KARANTINA')) {
+          referenceColumns.forEach(function (index) {
+            const refValue = normalizeText_(row[index]).toUpperCase();
+            if (refValue) typedReferences.push(refValue);
+          });
+        }
+
+        // Dedupe KARANTINA/INBOUND juga mengenali referensi pada kolom legacy
+        // (No_Ref, Keterangan, dll.), bukan hanya Referensi_ID kanonik.
+        typedReferences.forEach(function (refKey) {
+          if (!recordedByType[jenisKey]) recordedByType[jenisKey] = new Set();
+          recordedByType[jenisKey].add(refKey);
+        });
+
+        referenceColumns.forEach(function (index) {
+          const value = normalizeText_(row[index]);
+          if (!value) return;
+
+          const upper = value.toUpperCase();
+          recordedRefs.add(upper);
+
+          // Simpan token utuh agar pencocokan teks bebas seperti
+          // "Putaway INB-1 selesai" tetap sadar batas ID tanpa .some() O(n).
+          upper.split(/[^A-Z0-9_-]+/).forEach(function (token) {
+            if (token) recordedRefs.add(token);
+          });
+        });
+      });
+    }
+
+    /**
+     * True bila ID sudah pernah tercatat pada referensi/keterangan Kartu_Stok.
+     * Pencocokan memakai batas token agar "INB-1" tidak dianggap sama dengan
+     * "INB-10" pada kolom teks bebas.
+     *
+     * @param {string} idInbound ID inbound yang diperiksa.
+     * @return {boolean} True bila mutasi sudah pernah dicatat.
+     */
+    function isAlreadyRecorded_(idInbound) {
+      return recordedRefs.has(normalizeText_(idInbound).toUpperCase());
+    }
+
+    const stockMap = {};
+    stokRecords.rows.forEach(function (row) {
+      const key = normalizeText_(row.record.Kode_SKU).toUpperCase();
+      if (!key || stockMap[key]) return;
+      stockMap[key] = {
+        rowNumber: row.rowNumber,
+        record: row.record,
+        balance: toNumber_(row.record.Stok_Aktif)
+      };
+    });
+
+    const processedIds = [];
+    const timestamp = currentTimestamp_();
+    const pic = normalizeText_(userEmail) || 'AppSheet Mobile';
+    const newKartuRows = [];
+    const changedStockRows = [];
+    const changedStockValues = [];
+    const pendingStockRowsByKey = {};
+    const changedInboundRows = [];
+    const changedInboundValues = [];
+    const baseMutasiId = generateSequenceId_(kartuRecords, 'ID_Mutasi', 'MUT');
+    const mutasiMatch = baseMutasiId.match(/^(.*-)(\d+)$/);
+    const mutasiPrefix = mutasiMatch ? mutasiMatch[1] : baseMutasiId.replace(/\d+$/, '');
+    let mutasiSequence = mutasiMatch ? parseInt(mutasiMatch[2], 10) : 0;
+
+    /**
+     * ID mutasi berikutnya tanpa membaca ulang Kartu_Stok pada setiap baris.
+     * @return {string} ID mutasi berurutan.
+     */
+    function nextMutasiId_() {
+      const id = mutasiPrefix + String(mutasiSequence).padStart(3, '0');
+      mutasiSequence += 1;
+      return id;
+    }
+
+    inboundValues.forEach(function (row, index) {
+      if (COMPLETED_INBOUND_STATUSES.indexOf(normalizeText_(row[9]).toUpperCase()) === -1) return;
+      const idInbound = normalizeText_(row[0]);
+      if (!idInbound) return;
+
+      const sku = normalizeText_(row[4]);
+      const qty = toNumber_(row[7]);
+      if (!sku || qty <= 0 || (recordedByType.INBOUND && recordedByType.INBOUND.has(idInbound.toUpperCase()))) return;
+
+      const key = sku.toUpperCase();
+      let stock = stockMap[key];
+      const existingLocation = stock ? normalizeText_(stock.record.Lokasi_Rak) : '';
+      const lokasiRak = String(row[11] == null ? '' : row[11]).trim() || existingLocation || 'STAGING';
+
+      if (!stock) {
+        const newRecord = {
+          ID_Gudang: warehouse,
+          Kode_SKU: sku,
+          Nama_Barang: normalizeText_(row[5]),
+          Lokasi_Rak: lokasiRak,
+          Stok_Aktif: 0,
+          Stok_Karantina: 0,
+          Last_Update: timestamp
+        };
+        const rowNumber = stokSheet.getLastRow() + 1 + Object.keys(pendingStockRowsByKey).length;
+        stock = {
+          rowNumber: rowNumber,
+          record: newRecord,
+          balance: 0
+        };
+        stockMap[key] = stock;
+        pendingStockRowsByKey[key] = true;
+        changedStockRows.push({ rowNumber: rowNumber });
+        changedStockValues.push(null);
+      }
+
+      const saldoAwal = stock.balance;
+      const saldoAkhir = saldoAwal + qty;
+      const stockUpdate = {
+        ID_Gudang: warehouse,
+        Nama_Barang: normalizeText_(row[5]) || stock.record.Nama_Barang,
+        Lokasi_Rak: lokasiRak,
+        Stok_Aktif: saldoAkhir,
+        Last_Update: timestamp
+      };
+      const existingStockRow = pendingStockRowsByKey[key] ? null : stokRecords.rows.filter(function (item) { return item.rowNumber === stock.rowNumber; })[0];
+      if (existingStockRow) {
+        const index = changedStockRows.findIndex(function (item) { return item.rowNumber === stock.rowNumber; });
+        const values = stokRecords.headers.map(function (header) {
+          return Object.prototype.hasOwnProperty.call(stockUpdate, header) ? stockUpdate[header] : (existingStockRow.record[header] === undefined ? '' : existingStockRow.record[header]);
+        });
+        if (index >= 0) changedStockValues[index] = values;
+        else { changedStockRows.push(existingStockRow); changedStockValues.push(values); }
+      } else {
+        Object.keys(stockUpdate).forEach(function (header) { stock.record[header] = stockUpdate[header]; });
+        const pendingIndex = changedStockRows.findIndex(function (item) { return item.rowNumber === stock.rowNumber; });
+        changedStockValues[pendingIndex] = stokRecords.headers.map(function (header) { return stock.record[header] === undefined ? '' : stock.record[header]; });
+      }
+      stock.balance = saldoAkhir;
+      stock.record.Lokasi_Rak = lokasiRak;
+      stock.record.Nama_Barang = normalizeText_(row[5]) || stock.record.Nama_Barang;
+
+      const kartuRecord = {
+        ID_Mutasi: nextMutasiId_(),
+        Tanggal: normalizeText_(row[1]) || timestamp,
+        Kode_SKU: normalizeText_(sku),
+        Referensi_ID: normalizeText_(idInbound),
+        Jenis_Transaksi: 'INBOUND',
+        Saldo_Awal: saldoAwal,
+        Qty_Masuk: qty,
+        Qty_Keluar: 0,
+        Saldo_Akhir: saldoAkhir,
+        PIC: pic
+      };
+
+      // Keterangan diisi hanya bila kolomnya tersedia agar skema 10 kolom lama
+      // tetap valid tanpa perubahan struktur.
+      if (keteranganColumn !== undefined) {
+        kartuRecord[kartuRecords.headers[keteranganColumn]] = 'Putaway ke ' + lokasiRak;
+      }
+
+      newKartuRows.push(kartuRecords.headers.map(function (header) {
+        if (!header) return '';
+        return Object.prototype.hasOwnProperty.call(kartuRecord, header) ? kartuRecord[header] : '';
+      }));
+
+      const inboundRecordRow = inboundRecords.rows.filter(function (item) { return item.rowNumber === index + 2; })[0];
+      if (inboundRecordRow) {
+        const inboundValuesRow = inboundRecords.headers.map(function (header) {
+          if (header === 'Lokasi_Rak') return lokasiRak;
+          return inboundRecordRow.record[header] === undefined ? '' : inboundRecordRow.record[header];
+        });
+        changedInboundRows.push(inboundRecordRow);
+        changedInboundValues.push(inboundValuesRow);
+      }
+      recordedRefs.add(idInbound.toUpperCase());
+      if (!recordedByType.INBOUND) recordedByType.INBOUND = new Set();
+      recordedByType.INBOUND.add(idInbound.toUpperCase());
+      processedIds.push(idInbound);
+    });
+
+    // ------- Backfill karantina dari Inbound_Log ke Kartu_Stok & Stok_Gudang -------
+    // Scan baris Inbound_Log status selesai dengan Qty_Karantina > 0 yang belum
+    // memiliki catatan KARANTINA di Kartu_Stok, lalu catat dan perbarui saldo.
+    {
+      const kartuValues = kartuSheet.getRange(2, 1, kartuLastRow - 1, kartuRecords.headers.length).getDisplayValues();
+
+      // Dapatkan indeks kolom Referensi_ID dan Jenis_Transaksi di Kartu_Stok
+      const refIdx = kartuRecords.headers.indexOf('Referensi_ID');
+      const jenisIdx = kartuRecords.headers.indexOf('Jenis_Transaksi');
+
+      inboundValues.forEach(function (row, index) {
+        const status = normalizeText_(row[9]).toUpperCase(); // Status_Inbound
+        if (COMPLETED_INBOUND_STATUSES.indexOf(status) === -1) return;
+        const idInbound = normalizeText_(row[0]);
+        if (!idInbound) return;
+        const qtyKarantina = toNumber_(row[8]); // Qty_Karantina
+        if (!qtyKarantina || qtyKarantina <= 0) return;
+
+        // Cek apakah baris KARANTINA sudah ada berdasarkan Referensi_ID
+        const alreadyKarantina = kartuValues.some(function (kr) {
+          if (refIdx >= 0 && jenisIdx >= 0) {
+            const ref = normalizeText_(kr[refIdx]).toUpperCase();
+            const jenis = normalizeText_(kr[jenisIdx]).toUpperCase();
+            return ref === normalizeText_(idInbound).toUpperCase() && jenis === 'KARANTINA';
+          }
+          return false;
+        });
+        if (alreadyKarantina || (recordedByType.KARANTINA && recordedByType.KARANTINA.has(idInbound.toUpperCase()))) return;
+
+        // Dapatkan SKU dan lokasi dari baris inbound
+        const sku = normalizeText_(row[4]);
+        if (!sku) return;
+
+        const lokasiRak = String(row[11] == null ? '' : row[11]).trim() || 'STAGING';
+
+        // Cari atau buat baris Stok_Gudang untuk SKU ini
+        let stock = stockMap[sku.toUpperCase()];
+        if (!stock) {
+          const newRecord = {
+            ID_Gudang: warehouse,
+            Kode_SKU: sku,
+            Nama_Barang: normalizeText_(row[5]),
+            Lokasi_Rak: lokasiRak,
+            Stok_Aktif: 0,
+            Stok_Karantina: 0,
+            Last_Update: timestamp
+          };
+          const rowNumber = stokSheet.getLastRow() + 1 + Object.keys(pendingStockRowsByKey).length;
+          stock = {
+            rowNumber: rowNumber,
+            record: newRecord,
+            balance: 0
+          };
+          stockMap[sku.toUpperCase()] = stock;
+          pendingStockRowsByKey[sku.toUpperCase()] = true;
+          changedStockRows.push({ rowNumber: rowNumber });
+          changedStockValues.push(null);
+        }
+
+        const saldoAwalGudang = stock.balance;
+        const karantinaBaru = inboundValues.reduce(function (sum, inboundRow) {
+          const statusInbound = normalizeText_(inboundRow[9]).toUpperCase();
+          if (normalizeText_(inboundRow[4]).toUpperCase() !== sku.toUpperCase()) return sum;
+          if (COMPLETED_INBOUND_STATUSES.indexOf(statusInbound) === -1) return sum;
+          return sum + Math.max(0, toNumber_(inboundRow[8]));
+        }, 0);
+
+        // Perbarui Stok_Karantina di Stok_Gudang.
+        // Stok_Aktif harus memakai saldo aktif hasil putaway (stock.balance),
+        // bukan stock.record.Stok_Aktif yang belum tentu tersinkron setelah
+        // batch INBOUND ditulis ke sheet.
+        const stockUpdate = {
+          ID_Gudang: warehouse,
+          Nama_Barang: normalizeText_(row[5]) || stock.record.Nama_Barang,
+          Lokasi_Rak: lokasiRak,
+          Stok_Aktif: stock.balance,
+          Stok_Karantina: karantinaBaru,
+          Last_Update: timestamp
+        };
+        const existingStockRow = pendingStockRowsByKey[sku.toUpperCase()] ? null : stokRecords.rows.filter(function (item) { return item.rowNumber === stock.rowNumber; })[0];
+        if (existingStockRow) {
+          const idx = changedStockRows.findIndex(function (item) { return item.rowNumber === stock.rowNumber; });
+          const values = stokRecords.headers.map(function (header) {
+            return Object.prototype.hasOwnProperty.call(stockUpdate, header) ? stockUpdate[header] : (existingStockRow.record[header] === undefined ? '' : existingStockRow.record[header]);
+          });
+          if (idx >= 0) changedStockValues[idx] = values;
+          else { changedStockRows.push(existingStockRow); changedStockValues.push(values); }
+        } else {
+          Object.keys(stockUpdate).forEach(function (header) { stock.record[header] = stockUpdate[header]; });
+          const pendingIdx = changedStockRows.findIndex(function (item) { return item.rowNumber === stock.rowNumber; });
+          changedStockValues[pendingIdx] = stokRecords.headers.map(function (header) { return stock.record[header] === undefined ? '' : stock.record[header]; });
+        }
+        stock.record.Stok_Aktif = stock.balance;
+        stock.record.Stok_Karantina = karantinaBaru;
+
+        // Tulis baris KARANTINA ke Kartu_Stok
+        const kartuRecord = {
+          ID_Mutasi: nextMutasiId_(),
+          Tanggal: normalizeText_(row[1]) || timestamp,
+          Kode_SKU: sku,
+          Referensi_ID: normalizeText_(idInbound),
+          Jenis_Transaksi: 'KARANTINA',
+          Saldo_Awal: saldoAwalGudang,
+          Qty_Masuk: qtyKarantina,
+          Qty_Keluar: 0,
+          Saldo_Akhir: saldoAwalGudang,
+          PIC: pic
+        };
+
+        // Keterangan opsional
+        if (keteranganColumn !== undefined) {
+          kartuRecord[kartuRecords.headers[keteranganColumn]] = 'Karantina dari ' + idInbound;
+        }
+
+        newKartuRows.push(kartuRecords.headers.map(function (header) {
+          if (!header) return '';
+          return Object.prototype.hasOwnProperty.call(kartuRecord, header) ? kartuRecord[header] : '';
+        }));
+        if (!recordedByType.KARANTINA) recordedByType.KARANTINA = new Set();
+        recordedByType.KARANTINA.add(idInbound.toUpperCase());
+
+        recordedRefs.add(idInbound.toUpperCase());
+        processedIds.push(idInbound);
+      });
+    }
+
+    // Baris Stok_Gudang duplikat untuk SKU yang sama tidak boleh menyimpan
+    // saldo basi. Baris pertama tetap menjadi baris kanonik; semua baris
+    // duplikatnya dikoreksi ke 0 agar tidak dihitung dua kali oleh pembacaan
+    // stok maupun Kartu_Stok.
+    Object.keys(stockMap).forEach(function (key) {
+      const canonical = stockMap[key];
+      stokRecords.rows.forEach(function (row) {
+        if (normalizeText_(row.record.Kode_SKU).toUpperCase() !== key) return;
+        if (row.rowNumber === canonical.rowNumber) return;
+        if (changedStockRows.some(function (item) { return item.rowNumber === row.rowNumber; })) return;
+
+        const values = stokRecords.headers.map(function (header) {
+          if (header === 'Stok_Aktif' || header === 'Stok_Karantina') return 0;
+          if (header === 'Last_Update') return timestamp;
+          return row.record[header] === undefined ? '' : row.record[header];
+        });
+        changedStockRows.push(row);
+        changedStockValues.push(values);
+      });
+    });
+
+    // Tulis seluruh mutasi baru dalam satu panggilan agar tidak terjadi
+    // pembacaan/pengurutan ulang Kartu_Stok per baris (O(n²)).
+    if (newKartuRows.length > 0) {
+      kartuSheet
+        .getRange(kartuLastRow + 1, 1, newKartuRows.length, kartuRecords.headers.length)
+        .setValues(newKartuRows);
+    }
+    writeInboundRowsByNumber_(stokRecords, changedStockRows, changedStockValues);
+    writeInboundRowsByNumber_(inboundRecords, changedInboundRows, changedInboundValues);
+
+    return {
+      status: 'success',
+      syncedCount: processedIds.length,
+      processedIds: processedIds
+    };
+  } finally {
+    try { if (lock.hasLock()) lock.releaseLock(); } catch (e) {}
+  }
+}
+
+/** Batch write blok baris kontigu untuk sinkronisasi inbound. */
+function writeInboundRowsByNumber_(records, rows, values) {
+  if (!rows.length) return;
+  const sorted = rows.map(function (row, index) { return { rowNumber: row.rowNumber, values: values[index] }; })
+    .sort(function (a, b) { return a.rowNumber - b.rowNumber; });
+  let start = 0;
+  while (start < sorted.length) {
+    let end = start + 1;
+    while (end < sorted.length && sorted[end].rowNumber === sorted[end - 1].rowNumber + 1) end++;
+    const block = sorted.slice(start, end);
+    records.sheet.getRange(block[0].rowNumber, 1, block.length, records.headers.length)
+      .setValues(block.map(function (entry) { return entry.values; }));
+    start = end;
+  }
+}
+
+const InboundService = {
+  getInboundList: getInboundList,
+  getPendingPutaway: getPendingPutaway,
+  executePutaway: executePutaway,
+  putawayInbound: putawayInbound,
+  syncCompletedPutawayFromSheet: syncCompletedPutawayFromSheet
+};

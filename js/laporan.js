@@ -33,7 +33,7 @@
     JENIS: 'wms.laporan.jenis.v1'
   };
 
-  var ROLE_DITERIMA = ['SPV', 'SUPERVISOR', 'HOD', 'ADMIN', 'OWNER'];
+  var ROLE_DITERIMA = ['STAFF', 'SUPERVISOR', 'SPV', 'HOD'];
 
   var state = {
     entityCode: '',
@@ -113,7 +113,7 @@
     },
     baso: {
       nama: 'BASO (Selisih Stock Opname)',
-      route: 'OPNAME_PENDING',
+      route: 'SO_DASHBOARD_SUMMARY',
       kolom: [
         { field: 'ID_SO', header: 'ID SO' },
         { field: 'Tanggal_SO', header: 'Tanggal SO' },
@@ -802,12 +802,190 @@
     return [];
   }
 
+  /**
+   * Detail_JSON pada Rekap_SO_Master dapat rusak karena suntingan manual.
+   * Parser ini tidak pernah melempar error agar satu sesi buruk tidak
+   * menggagalkan seluruh laporan.
+   *
+   * @param {*} value Nilai Detail_JSON mentah.
+   * @return {Array<Object>} Item detail valid.
+   */
+  function parseDetailJson(value) {
+    try {
+      var parsed = JSON.parse(String(value === undefined || value === null ? '' : value) || '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (error) {
+      return [];
+    }
+  }
+
+  /**
+   * Tanggal sesi SO. Prioritaskan Tanggal_SO; bila kosong turunkan dari
+   * ID_SO berformat SO-M-YYYYMMDD-... / SO-B-YYYYMMDD-....
+   *
+   * @param {Object} row Baris Rekap_SO_Master.
+   * @return {string} yyyy-MM-dd atau string kosong.
+   */
+  function getSoSessionDate(row) {
+    if (!row) return '';
+
+    var explicit = String(row.Tanggal_SO || '').trim().slice(0, 10);
+    if (explicit) return explicit;
+
+    var id = String(row.ID_Sesi_SO || '').trim();
+    var match = id.match(/^SO-[MB]-(\d{4})(\d{2})(\d{2})-/i);
+    if (match) return match[1] + '-' + match[2] + '-' + match[3];
+
+    return String(row.Periode_SO || '').trim().slice(0, 10);
+  }
+
+  /**
+   * Mengurai seluruh Detail_JSON dari SO_DASHBOARD_SUMMARY menjadi baris
+   * laporan BASO. Data APPROVED/REJECTED tetap ikut karena Rekap_SO_Master
+   * menyimpan riwayat historis, bukan hanya sesi PENDING_APPROVAL.
+   *
+   * @param {Array<Object>} rows Baris Rekap_SO_Master dari payload.items.
+   * @param {string} entityCode EPIC/GEA (opsional).
+   * @return {Array<Object>} Baris BASO siap dirender.
+   */
+  function buildBasoItems(rows, entityCode) {
+    var target = String(entityCode || '').trim().toUpperCase();
+    var items = [];
+
+    (Array.isArray(rows) ? rows : []).forEach(function (row) {
+      if (!row) return;
+
+      var entitas = String(row.Entitas || '').trim().toUpperCase();
+      if (target && entitas && entitas !== target) return;
+
+      var sessionDate = getSoSessionDate(row);
+      var sessionId = String(row.ID_Sesi_SO || '').trim();
+      var sessionStatus = String(row.Status_Sesi || '').trim().toUpperCase();
+
+      parseDetailJson(row.Detail_JSON).forEach(function (detail) {
+        if (!detail) return;
+
+        var idSo = String(detail.idSo || sessionId || '').trim();
+        var detailDate = sessionDate || getSoSessionDate({ ID_Sesi_SO: idSo });
+
+        items.push({
+          ID_SO: idSo,
+          ID_Sesi_SO: sessionId || idSo,
+          Tanggal_SO: detailDate,
+          Kode_SKU: String(detail.kodeSku || '').trim(),
+          Nama_Barang: String(detail.namaBarang || detail.kodeSku || '').trim(),
+          Stok_Sistem: detail.stokSistem === undefined ? '' : detail.stokSistem,
+          Stok_Fisik: detail.stokFisik === undefined ? '' : detail.stokFisik,
+          Selisih: detail.selisih === undefined ? '' : detail.selisih,
+          Status_SO: String(detail.status || sessionStatus || '').trim().toUpperCase(),
+          Entitas: entitas || target
+        });
+      });
+    });
+
+    items.sort(function (left, right) {
+      var byDate = String(right.Tanggal_SO || '').localeCompare(String(left.Tanggal_SO || ''));
+      if (byDate) return byDate;
+      return String(right.ID_SO || '').localeCompare(String(left.ID_SO || ''));
+    });
+
+    return items;
+  }
+
+  function csvEscape(value) {
+    var text = String(value === undefined || value === null ? '' : value);
+    if (/[",\r\n]/.test(text)) return '"' + text.replace(/"/g, '""') + '"';
+    return text;
+  }
+
+  /**
+   * Membuat isi CSV dengan UTF-8 BOM agar Microsoft Excel langsung membaca
+   * karakter Indonesia dengan benar.
+   *
+   * @param {Array<Object>} items Baris data.
+   * @param {Array<{field: string, header: string}>} columns Definisi kolom.
+   * @return {string} Konten CSV berawalan BOM.
+   */
+  function buildCsvContent(items, columns) {
+    var cols = Array.isArray(columns) ? columns : [];
+    var lines = [cols.map(function (column) { return csvEscape(column.header); }).join(',')];
+
+    (Array.isArray(items) ? items : []).forEach(function (item) {
+      lines.push(cols.map(function (column) {
+        return csvEscape(item ? item[column.field] : '');
+      }).join(','));
+    });
+
+    return '\uFEFF' + lines.join('\r\n') + '\r\n';
+  }
+
+  function buildCsvFileName() {
+    var jenis = JENIS_LAPORAN[state.jenisSaatIni] || { nama: 'Laporan' };
+    var now = new Date(Date.now() + 8 * 60 * 60 * 1000);
+    var stamp = now.getUTCFullYear() + pad2(now.getUTCMonth() + 1) + pad2(now.getUTCDate());
+    var slug = String(jenis.nama || 'Laporan').toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+
+    return 'LAPORAN-' + slug + '-' + (state.entityCode || 'ENTITAS') + '-' + stamp + '.csv';
+  }
+
+  function setPreviewActionsVisible(visible, itemCount) {
+    var actions = document.getElementById('laporan-preview-actions');
+    var csvButton = document.getElementById('laporan-unduh-csv');
+
+    if (actions) actions.hidden = !visible;
+    if (csvButton) csvButton.disabled = !visible || !(itemCount > 0);
+  }
+
+  WMS.laporan.cetak = function () {
+    if (typeof global.print === 'function') global.print();
+  };
+
+  WMS.laporan.unduhCsv = function () {
+    var items = Array.isArray(state.data) ? state.data : [];
+    var jenis = JENIS_LAPORAN[state.jenisSaatIni] || { nama: 'Laporan', kolom: [] };
+
+    if (!items.length) {
+      if (global.alert) global.alert('Tidak ada data laporan untuk diunduh.');
+      return;
+    }
+
+    var content = buildCsvContent(items, jenis.kolom);
+    var fileName = buildCsvFileName();
+
+    try {
+      var blob = new global.Blob([content], { type: 'text/csv;charset=utf-8;' });
+
+      if (global.navigator && typeof global.navigator.msSaveOrOpenBlob === 'function') {
+        global.navigator.msSaveOrOpenBlob(blob, fileName);
+        return;
+      }
+
+      var url = global.URL.createObjectURL(blob);
+      var link = global.document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.rel = 'noopener';
+      global.document.body.appendChild(link);
+      link.click();
+      global.document.body.removeChild(link);
+      global.setTimeout(function () {
+        try { global.URL.revokeObjectURL(url); } catch (error) {}
+      }, 1000);
+      log('Unduh CSV: ' + fileName + ' (' + items.length + ' baris).');
+    } catch (error) {
+      if (global.alert) global.alert('Gagal membuat file CSV: ' + (error && error.message ? error.message : error));
+    }
+  };
+
   function muatDataLive(periodeLabel) {
     var jenis = JENIS_LAPORAN[state.jenisSaatIni] || {};
     var route = jenis.route;
     var table = document.getElementById('laporan-preview-table');
 
     renderPreviewHeader(periodeLabel || '');
+    setPreviewActionsVisible(false, 0);
 
     if (table) {
       table.innerHTML = '<table><tbody><tr><td class="laporan-preview__table__empty">Sedang memuat data…</td></tr></tbody></table>';
@@ -836,10 +1014,17 @@
 
     return requestApi(route, params)
       .then(function (res) {
-        var items = applyDateFilter(extractItems(res));
+        // SO_DASHBOARD_SUMMARY mengembalikan sesi + Detail_JSON, bukan baris
+        // laporan siap pakai. BASO harus diurai per item agar sesi historis
+        // APPROVED/REJECTED ikut tampil.
+        var rawItems = state.jenisSaatIni === 'baso'
+          ? buildBasoItems(res && res.items, state.entityCode)
+          : extractItems(res);
+        var items = applyDateFilter(rawItems);
         state.data = items;
         renderTable(items);
         renderKpi(items);
+        setPreviewActionsVisible(true, items.length);
         log('Muat ' + route + ' berhasil: ' + items.length + ' baris.');
         return items;
       })
@@ -848,6 +1033,7 @@
         state.data = [];
         renderTable([]);
         renderKpi([]);
+        setPreviewActionsVisible(false, 0);
         return [];
       });
   }
@@ -882,6 +1068,7 @@
       renderPreviewHeader(label);
       renderTable([]);
       renderKpi([]);
+      setPreviewActionsVisible(false, 0);
 
       var table = document.getElementById('laporan-preview-table');
       if (table) {
@@ -1108,7 +1295,7 @@
   WMS.laporan.bukaPengaturanTTD = function () {
     if (!canManageArchive()) {
       if (global.alert) {
-        global.alert('Hanya untuk role SPV, SUPERVISOR, HOD, ADMIN, atau OWNER.');
+        global.alert('Hanya untuk role STAFF, SUPERVISOR, SPV, atau HOD.');
       }
       return;
     }
@@ -1220,6 +1407,20 @@
       }
       return state.archives;
     });
+  };
+
+  /* ========================================================================
+   * Ekspor helper untuk unit test & integrasi laporan
+   * ===================================================================== */
+
+  WMS.laporan.buildBasoItems = buildBasoItems;
+  WMS.laporan.buildCsvContent = buildCsvContent;
+  WMS.laporan.parseDetailJson = parseDetailJson;
+  WMS.laporan._test = {
+    jenisLaporan: JENIS_LAPORAN,
+    buildBasoItems: buildBasoItems,
+    buildCsvContent: buildCsvContent,
+    parseDetailJson: parseDetailJson
   };
 
   /* ========================================================================
