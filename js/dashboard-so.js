@@ -21,8 +21,8 @@
     var d = new Date();
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
   }
-  function buildMonthOptions(list, getDate) {
-    if (ui && typeof ui.buildMonthOptions === 'function') return ui.buildMonthOptions(list, getDate);
+  function buildMonthOptions(list, getDate, monthCount) {
+    if (ui && typeof ui.buildMonthOptions === 'function') return ui.buildMonthOptions(list, getDate, monthCount || 36);
     return [{ value: currentMonthWita(), label: 'Bulan Berjalan (' + currentMonthWita() + ')' }, { value: '', label: 'Semua Bulan' }];
   }
   function sessionDate(item) {
@@ -197,6 +197,31 @@
       return true;
     });
   }
+  function setPeriodInfo(message) {
+    var info = $('period-info');
+    if (!info) return;
+    info.textContent = message || '';
+    info.hidden = !message;
+  }
+  function sessionsInMonth(month) {
+    return items.filter(function (item) {
+      return isOpenSession(item) || monthOf(sessionDate(item)) === month;
+    }).length;
+  }
+  function updatePeriodInfo() {
+    var select = $('filter-period');
+    if (!items.length) {
+      setPeriodInfo('Rekap_SO_Master kosong. Klik tombol Selaraskan Rekap di atas untuk menarik data SO.');
+      return;
+    }
+    if (select && select.value === '') {
+      var current = currentMonthWita();
+      var otherCount = items.filter(function (item) { return monthOf(sessionDate(item)) !== current; }).length;
+      setPeriodInfo('Menampilkan semua periode (' + otherCount + ' sesi tersedia di bulan lain).');
+      return;
+    }
+    setPeriodInfo('');
+  }
   function render() {
     var rows = filtered();
     var counted = rows.reduce(function (sum, r) { return sum + number(r.Total_SKU_Dihitung); }, 0);
@@ -227,14 +252,20 @@
       items = data && Array.isArray(data.items) ? data.items : [];
       postLogs = collectPostLogs(data);
       var select = $('filter-period');
+      var firstLoad = !periodInitialized;
       var previous = periodInitialized ? select.value : currentMonthWita();
-      var options = buildMonthOptions(items, sessionDate);
+      var current = currentMonthWita();
+      var options = buildMonthOptions(items, sessionDate, 36);
       select.innerHTML = options.map(function (option) {
         return '<option value="' + esc(option.value) + '">' + esc(option.label) + '</option>';
       }).join('');
+      // Hanya pada pemuatan pertama: bila bulan berjalan tidak punya sesi,
+      // tampilkan semua periode agar data historis tidak terlihat kosong.
+      if (firstLoad && items.length && sessionsInMonth(current) === 0) previous = '';
       var available = options.some(function (option) { return option.value === previous; });
-      select.value = available ? previous : currentMonthWita();
+      select.value = available ? previous : current;
       periodInitialized = true;
+      updatePeriodInfo();
       render(); renderPostLogs(); $('load-state').textContent = items.length + ' sesi';
     } catch (e) { $('load-state').textContent = e.message || 'Gagal memuat rekap.'; }
     finally { $('reload').disabled = false; }
@@ -288,10 +319,33 @@
     }
   }
   $('reload').addEventListener('click', load);
+  $('resync').addEventListener('click', async function () {
+    var button = $('resync');
+    button.disabled = true;
+    $('load-state').textContent = 'Menyelaraskan rekap SO…';
+    try {
+      var result = await WMS.api.request('SO_REKAP_RESYNC', {});
+      var parts = ['EPIC', 'GEA'].map(function (code) {
+        var row = result && result[code];
+        return code + ': ' + (row && row.sessions !== undefined ? row.sessions + ' sesi' : 'gagal');
+      });
+      var errors = result && Array.isArray(result.errors) && result.errors.length
+        ? ' · ' + result.errors.map(function (entry) { return entry.entitas + ' — ' + entry.message; }).join('; ')
+        : '';
+      var summary = 'Rekap diselaraskan · ' + parts.join(' · ') + errors;
+      await load();
+      $('load-state').textContent = summary;
+    } catch (e) {
+      $('load-state').textContent = e.message || 'Gagal menyelaraskan rekap.';
+    } finally {
+      button.disabled = false;
+    }
+  });
   $('back').href = operationalPage();
   ['filter-entity','filter-type','filter-period','filter-status'].forEach(function (id) {
     $(id).addEventListener('change', function () {
       render();
+      if (id === 'filter-period') updatePeriodInfo();
       if (id === 'filter-entity') renderPostLogs();
     });
   });

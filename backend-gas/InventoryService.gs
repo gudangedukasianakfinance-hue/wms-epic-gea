@@ -931,6 +931,8 @@ const KARTU_STOK_ALL_MAX_ROWS = 300;
 function getStockCard(ctx) {
   const warehouse = resolveWarehouse_(ctx);
   const filterSku = normalizeText_(getOptionalParam_(ctx, 'kodeSku'));
+  const bulan = normalizeText_(getParam_(ctx, 'bulan') || getParam_(ctx, 'periode'));
+  const search = normalizeText_(getParam_(ctx, 'search'));
   const spreadsheet = getWarehouseSpreadsheet_(warehouse);
   const records = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.KARTU_STOK);
   const targetSku = filterSku.toUpperCase();
@@ -970,9 +972,23 @@ function getStockCard(ctx) {
     return normalizeText_(row.record.Kode_SKU).toUpperCase() === targetSku;
   });
 
+  const searched = search
+    ? filtered.filter(function (row) {
+        return matchesSearchBackend_(row.record, search, [
+          'Kode_SKU', 'Jenis_Transaksi', 'Referensi_ID', 'PIC'
+        ]);
+      })
+    : filtered;
+
+  // Filter bulan dilakukan SEBELUM pemotongan batas baris agar riwayat bulan
+  // lama tetap ditemukan penuh. Saldo tetap dihitung dari seluruh mutasi.
+  const monthFiltered = filterRecordsByMonthBackend_(searched, bulan, function (record) {
+    return record.Tanggal;
+  });
+
   const selected = targetSku
-    ? filtered
-    : filtered.slice(Math.max(0, filtered.length - KARTU_STOK_ALL_MAX_ROWS));
+    ? monthFiltered
+    : monthFiltered.slice(Math.max(0, monthFiltered.length - KARTU_STOK_ALL_MAX_ROWS));
 
   selected.sort(compareKartuStokNewestFirst_);
 
@@ -1007,7 +1023,8 @@ function getStockCard(ctx) {
     warehouse: warehouse,
     kodeSku: filterSku || null,
     items: items,
-    total: items.length
+    total: items.length,
+    meta: buildListMeta_(bulan, filtered.length, items.length)
   };
 }
 

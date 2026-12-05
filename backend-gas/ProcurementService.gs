@@ -250,6 +250,8 @@ function getProcurementList(ctx) {
 
   ensureProcurementSheet(spreadsheet);
   const records = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.PENGAJUAN_ORDER);
+  const bulan = normalizeText_(getParam_(ctx, 'bulan') || getParam_(ctx, 'periode'));
+  const search = normalizeText_(getParam_(ctx, 'search'));
 
   const groups = {};
   const order = [];
@@ -268,14 +270,35 @@ function getProcurementList(ctx) {
     groups[noSurat].rows.push(record);
   });
 
-  const items = order.map(function (key) {
+  const allItems = order.map(function (key) {
     return buildProcurementDocument_(groups[key]);
+  });
+
+  const searched = allItems.filter(function (doc) {
+    if (!normalizeText_(search)) return true;
+
+    const text = [
+      doc.noSurat, doc.perihal, doc.statusPengajuan, doc.diajukanOleh,
+      doc.approvedBy, doc.pihakPertamaNama, doc.pihakKeduaNama
+    ].concat((doc.items || []).map(function (item) {
+      return [item.kodeSku, item.namaBarang].join(' ');
+    })).join(' ');
+
+    return matchesSearchBackend_({ text: text }, search, ['text']);
+  });
+
+  // Pengajuan yang masih menunggu approval selalu tampil lintas bulan.
+  const items = filterRecordsByMonthBackend_(searched, bulan, function (doc) {
+    return doc.tanggal;
+  }, function (doc) {
+    return normalizeText_(doc.statusPengajuan).toUpperCase() === 'PENDING_APPROVAL';
   });
 
   return {
     warehouse: warehouse,
     items: items,
-    total: items.length
+    total: items.length,
+    meta: buildListMeta_(bulan, allItems.length, items.length)
   };
 }
 

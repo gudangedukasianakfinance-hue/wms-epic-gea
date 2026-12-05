@@ -46,10 +46,27 @@
     return ui.filterByMonth(state.items, activeMonth, procurementMonthDate, isAlwaysVisibleProcurement);
   }
 
+  // Seed 24 bulan historis agar dropdown tetap lengkap walau payload server
+  // hanya berisi bulan berjalan.
+  function monthSeedItems() {
+    var current = ui.currentMonthWita();
+    var year = Number(current.slice(0, 4));
+    var month = Number(current.slice(5, 7));
+    var list = [];
+    for (var i = 0; i < 25; i++) {
+      var y = year;
+      var m = month - i;
+      while (m <= 0) { m += 12; y -= 1; }
+      var value = y + '-' + String(m).padStart(2, '0') + '-01';
+      list.push({ Tanggal: value, tanggal: value, Last_Update: value });
+    }
+    return list;
+  }
+
   function refreshMonthOptions() {
     var select = panel && panel.querySelector('#procurement-month-filter');
     if (!select) return;
-    select.innerHTML = ui.monthOptionsHtml(state.items, procurementMonthDate, activeMonth);
+    select.innerHTML = ui.monthOptionsHtml(monthSeedItems().concat(state.items), procurementMonthDate, activeMonth, 36);
     var values = Array.prototype.map.call(select.options, function (option) { return option.value; });
     if (activeMonth && values.indexOf(activeMonth) === -1) activeMonth = ui.currentMonthWita();
     select.value = activeMonth;
@@ -282,7 +299,7 @@
             '<option value="REJECTED">Ditolak</option>' +
           '</select>' +
           '<select id="procurement-month-filter" class="select select--sm" aria-label="Filter bulan pengajuan">' +
-            ui.monthOptionsHtml(state.items, procurementMonthDate, activeMonth) +
+            ui.monthOptionsHtml(monthSeedItems().concat(state.items), procurementMonthDate, activeMonth, 36) +
           '</select>' +
           '<span class="toolbar__spacer"></span>' +
           '<span class="toolbar__note">Sumber: <code>Pengajuan_Order</code></span>' +
@@ -435,7 +452,7 @@
     if (!opts.silent && !state.loaded && tbody) tbody.innerHTML = ui.tableLoadingRow(COLSPAN, 4);
 
     try {
-      var data = await WMS.api.request('PROCUREMENT_LIST');
+      var data = await WMS.api.request('PROCUREMENT_LIST', { bulan: activeMonth });
       if (gen !== loadGen) return;
       state.items = data && Array.isArray(data.items) ? data.items : [];
       state.loaded = true;
@@ -1450,7 +1467,7 @@
     if (monthFilter) monthFilter.addEventListener('change', function () {
       activeMonth = String(monthFilter.value || '');
       state.visibleLimit = ui.TABLE_PAGE_SIZE;
-      renderRows();
+      load({ silent: true });
     });
 
     var refreshButton = root.querySelector('[data-action="refresh"]');

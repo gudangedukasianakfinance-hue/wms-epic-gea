@@ -289,6 +289,8 @@ function getInboundList(ctx) {
   ensureInboundLogLayout_(spreadsheet);
   const records = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.INBOUND_LOG);
   const tanggalColumn = records.headerIndex.Tanggal;
+  const bulan = normalizeText_(getParam_(ctx, 'bulan') || getParam_(ctx, 'periode'));
+  const search = normalizeText_(getParam_(ctx, 'search'));
 
   // Nilai mentah Tanggal dipakai agar pengurutan tetap akurat untuk sel Date.
   const timeByRow = {};
@@ -313,10 +315,24 @@ function getInboundList(ctx) {
     return b.rowNumber - a.rowNumber;
   });
 
+  const searched = entries.filter(function (row) {
+    return matchesSearchBackend_(row.record, search, [
+      'ID_Inbound', 'No_PO_SJ', 'Supplier', 'Kode_SKU',
+      'Nama_Barang', 'Status_Inbound', 'Lokasi_Rak'
+    ]);
+  });
+
+  // Antrean yang belum PUTAWAY_COMPLETED selalu tampil lintas bulan.
+  const visibleEntries = filterRecordsByMonthBackend_(searched, bulan, function (record) {
+    return record.Tanggal;
+  }, function (record) {
+    return normalizeText_(record.Status_Inbound).toUpperCase() !== 'PUTAWAY_COMPLETED';
+  });
+
   let pendingCount = 0;
   let completedCount = 0;
 
-  entries.forEach(function (row) {
+  visibleEntries.forEach(function (row) {
     const status = normalizeText_(row.record.Status_Inbound).toUpperCase();
     if (INBOUND_PENDING_STATUSES.indexOf(status) !== -1) pendingCount++;
     else if (COMPLETED_INBOUND_STATUSES.indexOf(status) !== -1) completedCount++;
@@ -324,12 +340,13 @@ function getInboundList(ctx) {
 
   return {
     warehouse: warehouse,
-    items: entries.map(function (row) {
+    items: visibleEntries.map(function (row) {
       return row.record;
     }),
-    total: entries.length,
+    total: visibleEntries.length,
     pendingCount: pendingCount,
-    completedCount: completedCount
+    completedCount: completedCount,
+    meta: buildListMeta_(bulan, entries.length, visibleEntries.length)
   };
 }
 

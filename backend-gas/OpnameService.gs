@@ -1323,6 +1323,22 @@ function syncRekapSoMaster_(workspaceKey, sessionSummary) {
   if (sheet.getLastRow() < 1 || sheet.getLastColumn() < 1) {
     sheet.getRange(1, 1, 1, REKAP_SO_MASTER_HEADERS_.length).setValues([REKAP_SO_MASTER_HEADERS_]);
     sheet.setFrozenRows(1);
+  } else {
+    // Self-heal: tab rekap versi lama bisa belum memiliki seluruh kolom
+    // kanonik. Header yang hilang ditambahkan di kolom berikutnya tanpa
+    // mengubah urutan kolom yang sudah ada.
+    const lastColumn = sheet.getLastColumn();
+    const headers = sheet.getRange(1, 1, 1, lastColumn).getValues()[0].map(function (value) {
+      return normalizeText_(value);
+    });
+    let width = headers.length;
+
+    REKAP_SO_MASTER_HEADERS_.forEach(function (header) {
+      if (headers.indexOf(header) !== -1) return;
+      width++;
+      sheet.getRange(1, width).setValue(header);
+      headers.push(header);
+    });
   }
   const records = readSheetRecords_(master, CONFIG.TABS.REKAP_SO_MASTER);
   REKAP_SO_MASTER_HEADERS_.forEach(function (header) {
@@ -1460,6 +1476,41 @@ function syncRekapSoMaster_(workspaceKey, sessionSummary) {
   }
 
   return { warehouse: warehouse, sessions: writeRows.length };
+}
+
+/**
+ * Menyelaraskan ulang Rekap_SO_Master untuk seluruh gudang operasional.
+ * Dipakai route SO_REKAP_RESYNC agar dashboard dapat memulihkan rekap tanpa
+ * mengubah getSoDashboardSummary yang tetap pure read-only.
+ *
+ * @param {Object} [ctx] Context router (disediakan untuk handler route).
+ * @return {Object} Ringkasan { EPIC, GEA, errors }.
+ */
+function resyncRekapSoMasterAll_(ctx) {
+  const lock = LockService.getScriptLock();
+  const summary = { EPIC: null, GEA: null, errors: [] };
+
+  try {
+    if (!lock.tryLock(15000)) {
+      throw createAppError(409, 'Proses selaraskan rekap SO sedang berjalan. Coba lagi beberapa saat.');
+    }
+
+    OPERATIONAL_WAREHOUSE_CODES.forEach(function (warehouse) {
+      try {
+        summary[warehouse] = syncRekapSoMaster_(warehouse, null);
+      } catch (error) {
+        summary[warehouse] = null;
+        summary.errors.push({
+          entitas: warehouse,
+          message: error && error.message ? error.message : String(error)
+        });
+      }
+    });
+
+    return summary;
+  } finally {
+    try { if (lock.hasLock()) lock.releaseLock(); } catch (error) {}
+  }
 }
 
 /** @param {*} value Detail_JSON mentah. @return {Array<Object>} Detail terurai. */
@@ -1811,5 +1862,6 @@ const OpnameService = {
   submitOpnameCount: submitOpnameCount,
   refreshOpnameStokSistem: refreshOpnameStokSistem,
   getSoDashboardSummary: getSoDashboardSummary,
-  decideSoDashboardSession: decideSoDashboardSession
+  decideSoDashboardSession: decideSoDashboardSession,
+  resyncRekapSoMasterAll: resyncRekapSoMasterAll_
 };

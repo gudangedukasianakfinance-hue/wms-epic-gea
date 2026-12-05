@@ -565,6 +565,7 @@ function archiveList(ctx) {
 
   const archives = registry.rows.map(function (row) {
     const record = row.record;
+    const spreadsheetId = getArchiveRecordValue_(record, ['Spreadsheet_ID']);
 
     return {
       archiveId: getArchiveRecordValue_(record, ['ID_Arsip', 'Archive_ID']),
@@ -572,7 +573,8 @@ function archiveList(ctx) {
       periode: getArchiveRecordValue_(record, ['Periode_YYYYMM']),
       periodeYYYYMM: getArchiveRecordValue_(record, ['Periode_YYYYMM']),
       labelBulan: getArchiveRecordValue_(record, ['Nama_Bulan', 'Label_Bulan']),
-      spreadsheetId: getArchiveRecordValue_(record, ['Spreadsheet_ID']),
+      spreadsheetId: spreadsheetId,
+      fileExists: archiveFileExists_(spreadsheetId),
       namaFile: getArchiveRecordValue_(record, ['Nama_File']),
       waktuBackup: getArchiveRecordValue_(record, ['Tanggal_Arsip', 'Waktu_Backup']),
       dibuatOleh: getArchiveRecordValue_(record, ['Dibuat_Oleh', 'Sumber'])
@@ -590,6 +592,144 @@ function archiveList(ctx) {
   return {
     activePeriod: activePeriod,
     archives: archives
+  };
+}
+
+/**
+ * Pemetaan jenis laporan ke tab arsip dan kolom tanggal yang dipakai untuk
+ * menyaring periode. `rekap-stok` adalah snapshot sehingga tidak difilter
+ * tanggal; laporan transaksi memakai kolom tanggal pertama yang terisi.
+ */
+const ARCHIVE_PREVIEW_TYPES = {
+  'rekap-stok': { tabKey: 'STOK_GUDANG', dateFields: [] },
+  mutasi: { tabKey: 'KARTU_STOK', dateFields: ['Tanggal'] },
+  outbound: { tabKey: 'OUTBOUND_LOG', dateFields: ['Tanggal', 'Tanggal_Pick', 'Tanggal_Dispatch'] },
+  inbound: { tabKey: 'INBOUND_LOG', dateFields: ['Tanggal'] }
+};
+
+/**
+ * Tanggal kanonik dari record arsip berdasarkan daftar kolom kandidat.
+ * @param {Object} record Record arsip.
+ * @param {Array<string>} fields Kolom tanggal kandidat.
+ * @return {string} yyyy-MM-dd atau string kosong.
+ */
+function archivePreviewDate_(record, fields) {
+  for (let i = 0; i < fields.length; i++) {
+    const raw = record ? record[fields[i]] : '';
+    if (normalizeText_(raw) === '') continue;
+    const parsed = parseDateOnly_(raw);
+    if (parsed) return parsed;
+  }
+  return '';
+}
+
+/**
+ * Pratinjau read-only data dari file arsip bulanan.
+ *
+ * Spreadsheet yang dibuka selalu berasal dari Archive_Registry (periode +
+ * entitas), bukan dari ID yang dikirim klien, sehingga tidak ada pembacaan
+ * spreadsheet arbitrer.
+ *
+ * @param {Object} ctx Context router.
+ * @return {Object} { items, total, periode, tab, sourceArchive } atau respons
+ *                  unsupportedArchiveType untuk BASO.
+ */
+function archivePreview(ctx) {
+  const periode = normalizeText_(getParam_(ctx, 'periode') || getParam_(ctx, 'periodeYYYYMM'));
+
+  if (!/^\d{4}(0[1-9]|1[0-2])$/.test(periode)) {
+    throw createAppError(400, 'Periode arsip harus berformat YYYYMM, contoh 202611.');
+  }
+
+  const entity = normalizeWarehouseCode_(
+    getParam_(ctx, 'entity') ||
+    getParam_(ctx, 'entitas') ||
+    getParam_(ctx, 'warehouse') ||
+    (ctx && ctx.session ? ctx.session.aksesGudang : '')
+  );
+
+  if (OPERATIONAL_WAREHOUSE_CODES.indexOf(entity) === -1) {
+    throw createAppError(400, 'Entitas arsip harus EPIC atau GEA.');
+  }
+
+  const jenis = normalizeText_(getParam_(ctx, 'jenis') || 'rekap-stok').toLowerCase();
+  const masterSpreadsheet = getMasterSpreadsheet_();
+  const sheet = masterSpreadsheet.getSheetByName(ARCHIVE_REGISTRY_TAB);
+
+  if (!sheet) {
+    throw createAppError(404, 'Arsip ' + entity + ' periode ' + periode + ' belum tersedia.');
+  }
+
+  const lastColumn = sheet.getLastColumn();
+  const headers = lastColumn >= 1
+    ? sheet.getRange(1, 1, 1, lastColumn).getValues()[0].map(function (value) {
+        return normalizeText_(value);
+      })
+    : [];
+  const registry = readArchiveRegistryRecords_(sheet, headers);
+  const entry = findArchiveRegistryEntry_(registry, entity, periode);
+
+  if (!entry) {
+    throw createAppError(404, 'Arsip ' + entity + ' periode ' + periode + ' tidak ditemukan di Archive_Registry.');
+  }
+
+  const spreadsheetId = getArchiveRecordValue_(entry.record, ['Spreadsheet_ID']);
+
+  if (!spreadsheetId) {
+    throw createAppError(404, 'Spreadsheet_ID arsip tidak tersedia di Archive_Registry.');
+  }
+
+  if (!archiveFileExists_(spreadsheetId)) {
+    throw createAppError(404, 'File arsip tidak tersedia di Google Drive.');
+  }
+
+  const sourceArchive = {
+    spreadsheetId: spreadsheetId,
+    fileName: getArchiveRecordValue_(entry.record, ['Nama_File'])
+  };
+
+  if (jenis === 'baso') {
+    return {
+      items: [],
+      unsupportedArchiveType: true,
+      message: 'Laporan BASO membaca dari Rekap_SO_Master di database utama. Pilih Database Utama (Live) dengan filter tanggal periode untuk melihat BASO historis.'
+    };
+  }
+
+  const mapping = ARCHIVE_PREVIEW_TYPES[jenis];
+
+  if (!mapping) {
+    throw createAppError(400, 'Jenis laporan arsip tidak dikenal: ' + jenis + '.');
+  }
+
+  const tab = CONFIG.TABS[mapping.tabKey];
+  const archiveSpreadsheet = SpreadsheetApp.openById(spreadsheetId);
+  const records = getRequiredSheetRecords_(archiveSpreadsheet, tab);
+  const targetMonth = periode.slice(0, 4) + '-' + periode.slice(4, 6);
+  const from = normalizeText_(getParam_(ctx, 'dari'));
+  const to = normalizeText_(getParam_(ctx, 'sampai'));
+  const sku = normalizeText_(getParam_(ctx, 'kodeSku')).toUpperCase();
+
+  const items = records.rows.map(function (row) {
+    return row.record;
+  }).filter(function (record) {
+    if (sku && normalizeText_(record.Kode_SKU).toUpperCase() !== sku) return false;
+
+    const dateOnly = archivePreviewDate_(record, mapping.dateFields);
+
+    if (mapping.dateFields.length && (!dateOnly || dateOnly.slice(0, 7) !== targetMonth)) return false;
+    if (dateOnly && from && dateOnly < from) return false;
+    if (dateOnly && to && dateOnly > to) return false;
+
+    return true;
+  });
+
+  return {
+    items: items,
+    total: items.length,
+    periode: periode,
+    tab: tab,
+    sourceArchive: sourceArchive
   };
 }
 

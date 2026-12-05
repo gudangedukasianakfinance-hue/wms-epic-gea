@@ -134,7 +134,7 @@
             '</select>' +
             ui.searchField('kartu-search', 'Cari outlet, referensi, jenis, PIC…') +
             '<select id="kartu-month-filter" class="select select--sm" aria-label="Filter bulan kartu stok">' +
-              ui.monthOptionsHtml(state.kartuItems, kartuMonthDate, state.kartuMonth) +
+              ui.monthOptionsHtml(monthSeedItems().concat(state.kartuItems), kartuMonthDate, state.kartuMonth, 36) +
             '</select>' +
             '<span class="toolbar__spacer"></span>' +
             '<span class="toolbar__note">Urut kronologis · <code>Kartu_Stok</code> · Tanpa SKU dibatasi 300 mutasi terbaru; pilih SKU untuk riwayat bulan lama penuh.</span>' +
@@ -416,6 +416,23 @@
     return item && item.Tanggal;
   }
 
+  // Seed 24 bulan historis agar dropdown tetap lengkap walau payload server
+  // hanya berisi bulan berjalan.
+  function monthSeedItems() {
+    var current = ui.currentMonthWita();
+    var year = Number(current.slice(0, 4));
+    var month = Number(current.slice(5, 7));
+    var list = [];
+    for (var i = 0; i < 25; i++) {
+      var y = year;
+      var m = month - i;
+      while (m <= 0) { m += 12; y -= 1; }
+      var value = y + '-' + String(m).padStart(2, '0') + '-01';
+      list.push({ Tanggal: value, Last_Update: value });
+    }
+    return list;
+  }
+
   function kartuMonthFilteredItems() {
     return ui.filterByMonth(state.kartuItems, state.kartuMonth, kartuMonthDate);
   }
@@ -423,7 +440,7 @@
   function refreshKartuMonthOptions() {
     var select = panel && panel.querySelector('#kartu-month-filter');
     if (!select) return;
-    select.innerHTML = ui.monthOptionsHtml(state.kartuItems, kartuMonthDate, state.kartuMonth);
+    select.innerHTML = ui.monthOptionsHtml(monthSeedItems().concat(state.kartuItems), kartuMonthDate, state.kartuMonth, 36);
     var values = Array.prototype.map.call(select.options, function (option) { return option.value; });
     if (state.kartuMonth && values.indexOf(state.kartuMonth) === -1) state.kartuMonth = ui.currentMonthWita();
     select.value = state.kartuMonth;
@@ -544,7 +561,9 @@
     if (!opts.silent && !state.kartuLoaded && tbody) tbody.innerHTML = ui.tableLoadingRow(KARTU_COLSPAN, 4);
 
     try {
-      var data = await WMS.api.request('KARTU_STOK', state.kartuSku ? { kodeSku: state.kartuSku } : {});
+      var kartuParams = { bulan: state.kartuMonth };
+      if (state.kartuSku) kartuParams.kodeSku = state.kartuSku;
+      var data = await WMS.api.request('KARTU_STOK', kartuParams);
       if (gen !== kartuLoadGen) return;
       state.kartuItems = kartuSort(data && Array.isArray(data.items) ? data.items : []);
       state.kartuLoaded = true;
@@ -1025,7 +1044,7 @@
       kartuMonthFilter.addEventListener('change', function () {
         state.kartuMonth = String(kartuMonthFilter.value || '');
         state.kartuVisibleLimit = ui.TABLE_PAGE_SIZE;
-        renderKartu();
+        loadKartu({ silent: true });
       });
     }
 

@@ -665,6 +665,124 @@ function parseDateOnly_(value) {
 }
 
 /**
+ * Menormalisasi berbagai representasi tanggal menjadi bulan YYYY-MM.
+ * Mendukung objek Date, serial Spreadsheet, 'YYYY-MM-DD', 'YYYY-MM',
+ * 'DD/MM/YYYY', dan 'DD-MM-YYYY'.
+ *
+ * @param {*} value Nilai tanggal/bulan.
+ * @return {string} Bulan YYYY-MM, atau string kosong bila tidak valid.
+ */
+function normalizeMonthYYYYMM_(value) {
+  if (value instanceof Date && !isNaN(value.getTime())) {
+    return Utilities.formatDate(value, CONFIG.TIMEZONE, 'yyyy-MM');
+  }
+
+  if (typeof value === 'number' && isFinite(value)) {
+    const serial = parseDateOnly_(value);
+    return serial ? serial.slice(0, 7) : '';
+  }
+
+  const text = normalizeText_(value);
+
+  if (!text) return '';
+
+  // YYYY-MM, YYYY-MM-DD, YYYY/MM/DD (termasuk komponen waktu).
+  let match = text.match(/^(\d{4})[-/.](\d{1,2})(?:[-/.]\d{1,2})?(?:[ T].*)?$/);
+
+  if (match) {
+    const month = Number(match[2]);
+    return month >= 1 && month <= 12 ? match[1] + '-' + pad2_(month) : '';
+  }
+
+  // DD/MM/YYYY atau DD-MM-YYYY (termasuk komponen waktu).
+  match = text.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:[ T].*)?$/);
+
+  if (match) {
+    const month = Number(match[2]);
+    return month >= 1 && month <= 12 ? match[3] + '-' + pad2_(month) : '';
+  }
+
+  const parsed = new Date(text);
+
+  if (!isNaN(parsed.getTime())) {
+    return Utilities.formatDate(parsed, CONFIG.TIMEZONE, 'yyyy-MM');
+  }
+
+  return '';
+}
+
+/**
+ * Menyaring daftar record berdasarkan bulan secara server-side.
+ * Bulan kosong atau 'ALL' mengembalikan seluruh record (kompatibilitas lama).
+ *
+ * @param {Array<*>} records Daftar record (boleh dibungkus { record }).
+ * @param {*} bulan Bulan target YYYY-MM.
+ * @param {Function} [getDateFn] Pengambil tanggal dari record.
+ * @param {Function} [isAlwaysVisibleFn] Predikat record yang selalu tampil.
+ * @return {Array<*>} Record hasil filter dengan bentuk item asli.
+ */
+function filterRecordsByMonthBackend_(records, bulan, getDateFn, isAlwaysVisibleFn) {
+  const list = Array.isArray(records) ? records : [];
+  const target = normalizeMonthYYYYMM_(bulan);
+
+  if (!target) return list.slice();
+
+  const getter = typeof getDateFn === 'function'
+    ? getDateFn
+    : function (record) { return record && (record.Tanggal || record.Tanggal_SO); };
+  const always = typeof isAlwaysVisibleFn === 'function' ? isAlwaysVisibleFn : null;
+
+  return list.filter(function (item) {
+    const record = item && item.record ? item.record : item;
+
+    if (always && always(record) === true) return true;
+
+    return normalizeMonthYYYYMM_(getter(record)) === target;
+  });
+}
+
+/**
+ * Pencocokan pencarian teks bebas (case-insensitive) pada kolom tertentu.
+ *
+ * @param {Object} record Record sumber.
+ * @param {*} search Kata kunci.
+ * @param {Array<string>} [fields] Kolom yang dicari; default semua kolom.
+ * @return {boolean} True bila cocok atau kata kunci kosong.
+ */
+function matchesSearchBackend_(record, search, fields) {
+  const query = normalizeText_(search).toLowerCase();
+
+  if (!query) return true;
+
+  const source = record || {};
+  const keys = Array.isArray(fields) && fields.length ? fields : Object.keys(source);
+  const text = keys.map(function (field) {
+    return normalizeText_(source[field]);
+  }).join(' ').toLowerCase();
+
+  return text.indexOf(query) !== -1;
+}
+
+/**
+ * Metadata ringkas untuk respons list yang mendukung filter server.
+ *
+ * @param {*} bulan Bulan yang diminta.
+ * @param {number} totalRaw Jumlah record sebelum filter.
+ * @param {number} totalReturned Jumlah record yang dikembalikan.
+ * @return {{serverFiltered: boolean, bulan: string, totalRaw: number, totalReturned: number}}
+ */
+function buildListMeta_(bulan, totalRaw, totalReturned) {
+  const value = normalizeText_(bulan);
+
+  return {
+    serverFiltered: Boolean(value),
+    bulan: value,
+    totalRaw: Number(totalRaw) || 0,
+    totalReturned: Number(totalReturned) || 0
+  };
+}
+
+/**
  * @param {*} value Kandidat tanggal.
  * @return {boolean} True jika format yyyy-MM-dd dan tanggalnya valid.
  */

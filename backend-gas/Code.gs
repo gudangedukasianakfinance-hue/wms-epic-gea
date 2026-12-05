@@ -862,7 +862,19 @@ registerRoute('SO_DASHBOARD_DECISION', {
   requiredRole: 'SUPERVISOR',
   requireWarehouse: false,
   successMessage: 'Keputusan sesi Stock Opname berhasil disimpan.',
-  handler: function (context) { return OpnameService.decideSoDashboardSession(context); }
+  handler: function (context) {
+    return OpnameService.decideSoDashboardSession(context);
+  }
+});
+
+registerRoute('SO_REKAP_RESYNC', {
+  method: 'POST',
+  requiredRole: 'SUPERVISOR',
+  requireWarehouse: false,
+  successMessage: 'Rekap SO berhasil diselaraskan.',
+  handler: function (context) {
+    return OpnameService.resyncRekapSoMasterAll_(context);
+  }
 });
 
 /* --------------------------------------------------------------------------
@@ -901,11 +913,21 @@ registerRoute('USERS_UPDATE', {
  * ------------------------------------------------------------------------ */
 
 registerRoute('ARCHIVE_LIST', {
-  requiredRole: 'SUPERVISOR',
+  requiredRole: 'STAFF',
   requireWarehouse: false,
   successMessage: 'Daftar arsip bulanan berhasil dimuat.',
   handler: function (context) {
     return archiveList(context);
+  }
+});
+
+registerRoute('ARCHIVE_PREVIEW', {
+  method: 'POST',
+  requiredRole: 'STAFF',
+  requireWarehouse: false,
+  successMessage: 'Pratinjau arsip bulanan berhasil dimuat.',
+  handler: function (context) {
+    return archivePreview(context);
   }
 });
 

@@ -88,19 +88,93 @@ function getOutboundList(ctx) {
   const warehouse = resolveWarehouse_(ctx);
   const spreadsheet = getWarehouseSpreadsheet_(warehouse);
   const records = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.OUTBOUND_LOG);
+  const bulan = normalizeText_(getParam_(ctx, 'bulan') || getParam_(ctx, 'periode'));
+  const search = normalizeText_(getParam_(ctx, 'search'));
 
-  const items = records.rows.map(function (row) {
+  const rawItems = records.rows.map(function (row) {
     return row.record;
   });
 
+  const searched = rawItems.filter(function (item) {
+    return matchesSearchBackend_(item, search, [
+      'ID_Outbound', 'No_DO', 'Tujuan_Customer', 'Kode_SKU',
+      'Nama_Barang', 'Status_Kirim', 'Status_OTD'
+    ]);
+  });
+
+  const items = filterOutboundByMonth_(searched, bulan);
   const summary = summarizeOutboundOrders_(items);
 
   return {
     warehouse: warehouse,
     items: items,
     total: items.length,
-    summary: summary
+    summary: summary,
+    meta: buildListMeta_(bulan, rawItems.length, items.length)
   };
+}
+
+/**
+ * Tanggal efektif satu baris Outbound_Log untuk pengelompokan bulan.
+ * @param {Object} item Baris Outbound_Log.
+ * @return {string} Tanggal mentah.
+ */
+function outboundEffectiveDate_(item) {
+  if (!item) return '';
+  return normalizeText_(item.Tanggal_Order) ||
+    normalizeText_(item.Tanggal_Pick) ||
+    normalizeText_(item.Tanggal_Dispatch);
+}
+
+/**
+ * Status order yang masih terbuka sehingga selalu ditampilkan lintas bulan.
+ * @param {string} status Status_Kirim ternormalisasi.
+ * @return {boolean} True bila belum final.
+ */
+function isOutboundMonthOpenStatus_(status) {
+  const value = normalizeOutboundStatus_(status);
+  if (!value) return true;
+  return !isOutboundDeliveredStatus_(value) && !isOutboundCancelledStatus_(value);
+}
+
+/**
+ * Menyaring baris Outbound_Log per grup No_DO berdasarkan bulan efektif.
+ * Grup yang memiliki order terbuka selalu dipertahankan.
+ *
+ * @param {Array<Object>} items Baris Outbound_Log.
+ * @param {*} bulan Bulan YYYY-MM.
+ * @return {Array<Object>} Baris hasil filter.
+ */
+function filterOutboundByMonth_(items, bulan) {
+  const list = Array.isArray(items) ? items : [];
+  const target = normalizeMonthYYYYMM_(bulan);
+
+  if (!target) return list.slice();
+
+  const groups = [];
+  const index = {};
+
+  list.forEach(function (item) {
+    const noDo = normalizeText_(item.No_DO).toUpperCase();
+    const idOutbound = normalizeText_(item.ID_Outbound).toUpperCase();
+    const key = noDo || idOutbound || ('#ANON-' + groups.length);
+
+    if (!index[key]) {
+      index[key] = { key: key, items: [] };
+      groups.push(index[key]);
+    }
+
+    index[key].items.push(item);
+  });
+
+  return groups.filter(function (group) {
+    return group.items.some(function (item) {
+      if (isOutboundMonthOpenStatus_(item.Status_Kirim)) return true;
+      return normalizeMonthYYYYMM_(outboundEffectiveDate_(item)) === target;
+    });
+  }).reduce(function (all, group) {
+    return all.concat(group.items);
+  }, []);
 }
 
 function summarizeOutboundOrders_(items) {

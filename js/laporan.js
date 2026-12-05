@@ -511,18 +511,29 @@
     firstOption.textContent = activeLabel;
     select.appendChild(firstOption);
 
+    var seenArchives = {};
+
     list.forEach(function (archive) {
       if (!archive || !archive.periode) return;
 
       var periode = String(archive.periode);
+      var entitas = String(archive.entitas || '').toUpperCase();
+      var archiveKey = entitas + '|' + periode;
+
+      if (seenArchives[archiveKey]) return;
+      seenArchives[archiveKey] = true;
+
       var bulan = archive.labelBulan || BULAN_INDONESIA[Number(periode.slice(4, 6))] || '';
       var option = document.createElement('option');
       option.value = 'archive:' + periode;
       option.textContent = 'Arsip: ' + bulan + ' ' + periode.slice(0, 4) +
-        ' (' + periode.slice(4, 6) + '/' + periode.slice(0, 4) + ')';
+        ' (' + periode.slice(4, 6) + '/' + periode.slice(0, 4) + ')' +
+        (archive.fileExists === false ? ' (File Tidak Tersedia)' : '');
       option.setAttribute('data-archive-id', archive.archiveId || '');
       option.setAttribute('data-spreadsheet-id', archive.spreadsheetId || '');
+      option.setAttribute('data-entity', entitas);
       option.setAttribute('data-periode', periode);
+      option.setAttribute('data-file-exists', archive.fileExists === false ? '0' : '1');
       select.appendChild(option);
     });
 
@@ -1058,7 +1069,7 @@
         ? 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(state.archiveSpreadsheetId) + '/edit'
         : '';
       var link = url
-        ? ' <a href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer" style="color:#b45309;text-decoration:underline;">Buka spreadsheet arsip</a>'
+        ? ' <a href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer" style="color:#b45309;text-decoration:underline;">Buka Spreadsheet Arsip</a>'
         : '';
 
       showBanner('<div style="background:#fff3e0;color:#9a3412;padding:10px 14px;border-radius:8px;margin-bottom:16px;font-weight:700;">'
@@ -1066,19 +1077,66 @@
         + '</div>');
 
       renderPreviewHeader(label);
-      renderTable([]);
-      renderKpi([]);
-      setPreviewActionsVisible(false, 0);
 
       var table = document.getElementById('laporan-preview-table');
       if (table) {
-        table.innerHTML = '<table><tbody><tr><td class="laporan-preview__table__empty">'
-          + 'Snapshot periode ini tersimpan sebagai salinan spreadsheet di Drive'
-          + (url ? '. Gunakan tautan arsip di atas untuk melihat datanya.' : '.')
-          + '</td></tr></tbody></table>';
+        table.innerHTML = '<table><tbody><tr><td class="laporan-preview__table__empty">Sedang memuat data arsip…</td></tr></tbody></table>';
       }
+      renderKpi([]);
+      setPreviewActionsVisible(false, 0);
 
-      return Promise.resolve([]);
+      var periode = selectedOption ? String(selectedOption.getAttribute('data-periode') || '') : '';
+      if (!periode) periode = selectedValue.slice('archive:'.length);
+
+      var dariInput = document.getElementById('laporan-tgl-dari');
+      var sampaiInput = document.getElementById('laporan-tgl-sampai');
+      var skuInput = document.getElementById('laporan-filter-sku');
+
+      return requestApi('ARCHIVE_PREVIEW', {
+        periode: periode,
+        entity: entity,
+        jenis: state.jenisSaatIni,
+        dari: dariInput ? String(dariInput.value || '') : '',
+        sampai: sampaiInput ? String(sampaiInput.value || '') : '',
+        kodeSku: skuInput ? String(skuInput.value || '').trim() : ''
+      })
+        .then(function (res) {
+          var payload = res || {};
+
+          if (payload.unsupportedArchiveType) {
+            state.data = [];
+            renderTable([]);
+            renderKpi([]);
+            setPreviewActionsVisible(false, 0);
+            if (table) {
+              table.innerHTML = '<table><tbody><tr><td class="laporan-preview__table__empty">'
+                + escapeHtml(payload.message || 'Jenis laporan ini tidak tersedia dari arsip.')
+                + '</td></tr></tbody></table>';
+            }
+            return [];
+          }
+
+          var items = extractItems(payload);
+          state.data = items;
+          renderTable(items);
+          renderKpi(items);
+          setPreviewActionsVisible(true, items.length);
+          log('Muat ARCHIVE_PREVIEW ' + periode + ' berhasil: ' + items.length + ' baris.');
+          return items;
+        })
+        .catch(function (error) {
+          log('Gagal memuat arsip: ' + (error && error.message ? error.message : error));
+          state.data = [];
+          renderTable([]);
+          renderKpi([]);
+          setPreviewActionsVisible(false, 0);
+          if (table) {
+            table.innerHTML = '<table><tbody><tr><td class="laporan-preview__table__empty">'
+              + escapeHtml(error && error.message ? error.message : 'Gagal memuat data arsip.')
+              + '</td></tr></tbody></table>';
+          }
+          return [];
+        });
     }
 
     state.isArchiveMode = false;

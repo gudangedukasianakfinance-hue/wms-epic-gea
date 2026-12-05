@@ -48,10 +48,27 @@
     return ui.filterByMonth(groups, activeMonth, outboundGroupDate, isAlwaysVisibleOutbound);
   }
 
+  // Seed 24 bulan historis agar dropdown tetap lengkap walau payload server
+  // hanya berisi bulan berjalan.
+  function monthSeedItems() {
+    var current = ui.currentMonthWita();
+    var year = Number(current.slice(0, 4));
+    var month = Number(current.slice(5, 7));
+    var list = [];
+    for (var i = 0; i < 25; i++) {
+      var y = year;
+      var m = month - i;
+      while (m <= 0) { m += 12; y -= 1; }
+      var value = y + '-' + String(m).padStart(2, '0') + '-01';
+      list.push({ Tanggal: value, Tanggal_Order: value, Tanggal_Pick: value, Tanggal_Dispatch: value });
+    }
+    return list;
+  }
+
   function refreshMonthOptions() {
     var select = panel && panel.querySelector('#outbound-month-filter');
     if (!select) return;
-    select.innerHTML = ui.monthOptionsHtml(state.items, outboundItemDate, activeMonth);
+    select.innerHTML = ui.monthOptionsHtml(monthSeedItems().concat(state.items), outboundItemDate, activeMonth, 36);
     var values = Array.prototype.map.call(select.options, function (option) { return option.value; });
     if (activeMonth && values.indexOf(activeMonth) === -1) activeMonth = ui.currentMonthWita();
     select.value = activeMonth;
@@ -123,7 +140,7 @@
             '<option value="NONE">Belum dinilai</option>' +
           '</select>' +
           '<select id="outbound-month-filter" class="select select--sm" aria-label="Filter bulan outbound">' +
-            ui.monthOptionsHtml(state.items, outboundItemDate, activeMonth) +
+            ui.monthOptionsHtml(monthSeedItems().concat(state.items), outboundItemDate, activeMonth, 36) +
           '</select>' +
           '<span class="toolbar__spacer"></span>' +
           '<span class="toolbar__note">Sumber: <code>Outbound_Log</code></span>' +
@@ -737,7 +754,7 @@
 
     try {
       var results = await Promise.all([
-        WMS.api.request('OUTBOUND_LIST'),
+        WMS.api.request('OUTBOUND_LIST', { bulan: activeMonth }),
         loadLeadTimeMap()
       ]);
       var data = results[0];
@@ -1285,7 +1302,7 @@
     if (monthFilter) monthFilter.addEventListener('change', function () {
       activeMonth = String(monthFilter.value || '');
       state.visibleLimit = ui.TABLE_PAGE_SIZE;
-      renderRows();
+      load({ silent: true });
     });
     var refreshButton = root.querySelector('[data-action="refresh"]');
     if (refreshButton) refreshButton.addEventListener('click', function () {
