@@ -31,6 +31,29 @@
   var state = { items: [], loaded: false, visibleLimit: 100 };
   var panel = null;
   var filterCtl = null;
+  var activeMonth = ui.currentMonthWita();
+
+  function procurementMonthDate(doc) {
+    return doc && doc.tanggal;
+  }
+
+  // Pengajuan yang masih menunggu approval selalu tampil lintas bulan.
+  function isAlwaysVisibleProcurement(doc) {
+    return docStatus(doc) === 'PENDING_APPROVAL';
+  }
+
+  function monthFilteredItems() {
+    return ui.filterByMonth(state.items, activeMonth, procurementMonthDate, isAlwaysVisibleProcurement);
+  }
+
+  function refreshMonthOptions() {
+    var select = panel && panel.querySelector('#procurement-month-filter');
+    if (!select) return;
+    select.innerHTML = ui.monthOptionsHtml(state.items, procurementMonthDate, activeMonth);
+    var values = Array.prototype.map.call(select.options, function (option) { return option.value; });
+    if (activeMonth && values.indexOf(activeMonth) === -1) activeMonth = ui.currentMonthWita();
+    select.value = activeMonth;
+  }
 
   var MONTH_NAMES = [
     'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
@@ -258,6 +281,9 @@
             '<option value="APPROVED">Disetujui</option>' +
             '<option value="REJECTED">Ditolak</option>' +
           '</select>' +
+          '<select id="procurement-month-filter" class="select select--sm" aria-label="Filter bulan pengajuan">' +
+            ui.monthOptionsHtml(state.items, procurementMonthDate, activeMonth) +
+          '</select>' +
           '<span class="toolbar__spacer"></span>' +
           '<span class="toolbar__note">Sumber: <code>Pengajuan_Order</code></span>' +
         '</div>' +
@@ -284,8 +310,9 @@
     var pending = 0;
     var approved = 0;
     var value = 0;
+    var visibleDocs = monthFilteredItems();
 
-    state.items.forEach(function (doc) {
+    visibleDocs.forEach(function (doc) {
       var status = docStatus(doc);
       if (status === 'PENDING_APPROVAL') pending++;
       if (status === 'APPROVED') {
@@ -295,7 +322,7 @@
     });
 
     var values = {
-      total: state.items.length,
+      total: visibleDocs.length,
       pending: pending,
       approved: approved,
       value: rupiah(value)
@@ -340,6 +367,7 @@
   function renderRows() {
     var tbody = panel && panel.querySelector('#procurement-body');
     if (!tbody) return;
+    setStats();
 
     if (!state.items.length) {
       tbody.innerHTML = ui.tableEmptyRow(
@@ -352,7 +380,7 @@
       return;
     }
 
-    var sorted = state.items.slice().sort(function (a, b) {
+    var sorted = monthFilteredItems().slice().sort(function (a, b) {
       return String(b.tanggal || '').localeCompare(String(a.tanggal || '')) ||
         String(b.noSurat || '').localeCompare(String(a.noSurat || ''));
     });
@@ -412,7 +440,7 @@
       state.items = data && Array.isArray(data.items) ? data.items : [];
       state.loaded = true;
       if (!opts.silent) state.visibleLimit = ui.TABLE_PAGE_SIZE;
-      setStats();
+      refreshMonthOptions();
       renderRows();
     } catch (error) {
       if (gen !== loadGen) return;
@@ -1404,6 +1432,7 @@
   function mount(root) {
     panel = root;
     root.innerHTML = template();
+    refreshMonthOptions();
 
     filterCtl = ui.filterTable({
       table: '#procurement-table',
@@ -1415,6 +1444,13 @@
         state.visibleLimit = ui.TABLE_PAGE_SIZE;
         renderRows();
       }
+    });
+
+    var monthFilter = root.querySelector('#procurement-month-filter');
+    if (monthFilter) monthFilter.addEventListener('change', function () {
+      activeMonth = String(monthFilter.value || '');
+      state.visibleLimit = ui.TABLE_PAGE_SIZE;
+      renderRows();
     });
 
     var refreshButton = root.querySelector('[data-action="refresh"]');

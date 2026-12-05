@@ -23,6 +23,7 @@
     kartuVisibleLimit: 100,
     kartuCriteria: null,
     kartuSku: '',
+    kartuMonth: ui.currentMonthWita(),
     stockFilter: null,
     kartuFilter: null
   };
@@ -131,8 +132,11 @@
               ui.skuSelectOptions('', true, 'Semua SKU') +
             '</select>' +
             ui.searchField('kartu-search', 'Cari outlet, referensi, jenis, PIC…') +
+            '<select id="kartu-month-filter" class="select select--sm" aria-label="Filter bulan kartu stok">' +
+              ui.monthOptionsHtml(state.kartuItems, kartuMonthDate, state.kartuMonth) +
+            '</select>' +
             '<span class="toolbar__spacer"></span>' +
-            '<span class="toolbar__note">Urut kronologis · <code>Kartu_Stok</code></span>' +
+            '<span class="toolbar__note">Urut kronologis · <code>Kartu_Stok</code> · Tanpa SKU dibatasi 300 mutasi terbaru; pilih SKU untuk riwayat bulan lama penuh.</span>' +
           '</div>' +
           '<div class="table-wrap">' +
             '<table class="data-table" id="kartu-table">' +
@@ -404,6 +408,23 @@
     return (items || []).slice();
   }
 
+  function kartuMonthDate(item) {
+    return item && item.Tanggal;
+  }
+
+  function kartuMonthFilteredItems() {
+    return ui.filterByMonth(state.kartuItems, state.kartuMonth, kartuMonthDate);
+  }
+
+  function refreshKartuMonthOptions() {
+    var select = panel && panel.querySelector('#kartu-month-filter');
+    if (!select) return;
+    select.innerHTML = ui.monthOptionsHtml(state.kartuItems, kartuMonthDate, state.kartuMonth);
+    var values = Array.prototype.map.call(select.options, function (option) { return option.value; });
+    if (state.kartuMonth && values.indexOf(state.kartuMonth) === -1) state.kartuMonth = ui.currentMonthWita();
+    select.value = state.kartuMonth;
+  }
+
   /**
    * Teks pencarian satu baris kartu stok (dipakai filter dari array penuh).
    *
@@ -447,7 +468,7 @@
     }
 
     var criteria = state.kartuCriteria || null;
-    var filtered = state.kartuItems.filter(function (item) {
+    var filtered = kartuMonthFilteredItems().filter(function (item) {
       return matchesCriteria(kartuSearchText(item), criteria);
     });
     var visible = filtered.slice(0, state.kartuVisibleLimit);
@@ -511,6 +532,7 @@
       state.kartuLoaded = true;
       // Silent refresh mempertahankan jumlah baris yang sedang dibuka user.
       if (!opts.silent) state.kartuVisibleLimit = ui.TABLE_PAGE_SIZE;
+      refreshKartuMonthOptions();
       renderKartu();
     } catch (error) {
       if (gen !== kartuLoadGen) return;
@@ -910,6 +932,7 @@
   function mount(root) {
     panel = root;
     root.innerHTML = template();
+    refreshKartuMonthOptions();
 
     state.stockFilter = ui.filterTable({
       table: '#stock-table',
@@ -977,6 +1000,15 @@
     var kartuSelect = root.querySelector('#kartu-sku');
     if (kartuSelect) {
       kartuSelect.addEventListener('change', function () { loadKartu({ silent: false }); });
+    }
+
+    var kartuMonthFilter = root.querySelector('#kartu-month-filter');
+    if (kartuMonthFilter) {
+      kartuMonthFilter.addEventListener('change', function () {
+        state.kartuMonth = String(kartuMonthFilter.value || '');
+        state.kartuVisibleLimit = ui.TABLE_PAGE_SIZE;
+        renderKartu();
+      });
     }
 
     var skuInput = root.querySelector('#transfer-sku');

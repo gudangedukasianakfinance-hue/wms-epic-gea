@@ -11,7 +11,29 @@
   if (!raw || !raw.token || !raw.user || !allowed) { global.location.replace(operationalPage()); return; }
   var WMS = global.WMS = global.WMS || {};
   WMS.auth = { getSession: function () { return raw; }, getRole: function () { return role; }, handleUnauthorized: function () { global.location.replace(operationalPage()); } };
+  var ui = WMS.ui || {};
+  function monthOf(value) {
+    if (!ui || typeof ui.monthOf !== 'function') return '';
+    return ui.monthOf(value);
+  }
+  function currentMonthWita() {
+    if (ui && typeof ui.currentMonthWita === 'function') return ui.currentMonthWita();
+    var d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  }
+  function buildMonthOptions(list, getDate) {
+    if (ui && typeof ui.buildMonthOptions === 'function') return ui.buildMonthOptions(list, getDate);
+    return [{ value: currentMonthWita(), label: 'Bulan Berjalan (' + currentMonthWita() + ')' }, { value: '', label: 'Semua Bulan' }];
+  }
+  function sessionDate(item) {
+    return item && (item.Periode_SO || item.Tanggal_SO);
+  }
+  function isOpenSession(item) {
+    var status = String(item && item.Status_Sesi || '').toUpperCase();
+    return ['DRAFT', 'PENDING_APPROVAL', 'SUBMITTED', 'OPEN', 'PENDING'].indexOf(status) >= 0;
+  }
   var items = [];
+  var periodInitialized = false;
   var selected = null;
   var postLogs = [];
   var postSku = '';
@@ -166,7 +188,13 @@
   function filtered() {
     return items.filter(function (item) {
       var ent = $('filter-entity').value, type = $('filter-type').value, period = $('filter-period').value, status = $('filter-status').value;
-      return (!ent || item.Entitas === ent) && (!type || item.Jenis_SO === type) && (!period || item.Periode_SO === period) && (!status || item.Status_Sesi === status);
+      if (ent && item.Entitas !== ent) return false;
+      if (type && item.Jenis_SO !== type) return false;
+      if (status && item.Status_Sesi !== status) return false;
+      // Sesi aktif (DRAFT/PENDING_APPROVAL) selalu tampil lintas bulan;
+      // sesi final (APPROVED/REJECTED) difilter berdasarkan Periode/Tanggal SO.
+      if (period && !isOpenSession(item) && monthOf(sessionDate(item)) !== period) return false;
+      return true;
     });
   }
   function render() {
@@ -198,10 +226,15 @@
       var data = await WMS.api.request('SO_DASHBOARD_SUMMARY');
       items = data && Array.isArray(data.items) ? data.items : [];
       postLogs = collectPostLogs(data);
-      var periods = Array.from(new Set(items.map(function (x) { return x.Periode_SO; }).filter(Boolean))).sort().reverse();
-      var select = $('filter-period'), previous = select.value;
-      select.innerHTML = '<option value="">Semua Periode</option>' + periods.map(function (p) { return '<option value="' + esc(p) + '">' + esc(p) + '</option>'; }).join('');
-      if (periods.indexOf(previous) >= 0) select.value = previous;
+      var select = $('filter-period');
+      var previous = periodInitialized ? select.value : currentMonthWita();
+      var options = buildMonthOptions(items, sessionDate);
+      select.innerHTML = options.map(function (option) {
+        return '<option value="' + esc(option.value) + '">' + esc(option.label) + '</option>';
+      }).join('');
+      var available = options.some(function (option) { return option.value === previous; });
+      select.value = available ? previous : currentMonthWita();
+      periodInitialized = true;
       render(); renderPostLogs(); $('load-state').textContent = items.length + ' sesi';
     } catch (e) { $('load-state').textContent = e.message || 'Gagal memuat rekap.'; }
     finally { $('reload').disabled = false; }

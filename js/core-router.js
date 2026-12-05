@@ -144,6 +144,168 @@
   ui.addDaysIso = addDaysIso;
 
   /* ------------------------------------------------------------------------
+   * Filter bulan standar (WITA / Asia/Makassar)
+   * ---------------------------------------------------------------------- */
+
+  var WITA_TIME_ZONE = 'Asia/Makassar';
+  var FULL_MONTHS = [
+    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+  ];
+
+  function pad2(value) {
+    return String(value).padStart(2, '0');
+  }
+
+  function monthFromParts(year, month) {
+    var y = Number(year);
+    var m = Number(month);
+    if (!isFinite(y) || !isFinite(m) || y < 1900 || y > 9999 || m < 1 || m > 12) return '';
+    return String(y) + '-' + pad2(m);
+  }
+
+  /**
+   * Bulan berjalan pada zona waktu WITA (Asia/Makassar) dalam format YYYY-MM.
+   *
+   * @return {string} Bulan berjalan WITA.
+   */
+  function currentMonthWita() {
+    var now = new Date();
+    try {
+      var parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: WITA_TIME_ZONE,
+        year: 'numeric',
+        month: '2-digit'
+      }).formatToParts(now);
+      var year = '';
+      var month = '';
+      parts.forEach(function (part) {
+        if (part.type === 'year') year = part.value;
+        else if (part.type === 'month') month = part.value;
+      });
+      if (year && month) return year + '-' + month;
+    } catch (error) {
+      // Intl timeZone belum didukung: jatuh ke perhitungan offset tetap.
+    }
+    // WITA = UTC+8 dan tidak memakai daylight saving.
+    var wita = new Date(now.getTime() + (now.getTimezoneOffset() + 480) * 60000);
+    return wita.getFullYear() + '-' + pad2(wita.getMonth() + 1);
+  }
+
+  /**
+   * Normalisasi nilai tanggal menjadi bulan YYYY-MM.
+   * Mendukung objek Date, 'YYYY-MM-DD', 'DD/MM/YYYY', dan 'DD-MM-YYYY'.
+   *
+   * @param {*} value Nilai tanggal.
+   * @return {string} Bulan YYYY-MM, atau '' bila tidak valid.
+   */
+  function monthOf(value) {
+    if (Object.prototype.toString.call(value) === '[object Date]') {
+      if (isNaN(value.getTime())) return '';
+      return monthFromParts(value.getFullYear(), value.getMonth() + 1);
+    }
+    if (typeof value === 'number' && isFinite(value)) {
+      var fromNumber = new Date(value);
+      if (isNaN(fromNumber.getTime())) return '';
+      return monthFromParts(fromNumber.getFullYear(), fromNumber.getMonth() + 1);
+    }
+
+    var text = String(value == null ? '' : value).trim();
+    if (!text) return '';
+
+    // YYYY-MM, YYYY-MM-DD, atau YYYY/MM/DD (termasuk komponen waktu).
+    var match = text.match(/^(\d{4})[-/.](\d{1,2})(?:[-/.](\d{1,2}))?(?:[ T].*)?$/);
+    if (match) return monthFromParts(match[1], match[2]);
+
+    // DD/MM/YYYY atau DD-MM-YYYY (termasuk komponen waktu).
+    match = text.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:[ T].*)?$/);
+    if (match) return monthFromParts(match[3], match[2]);
+
+    var parsed = new Date(text);
+    if (!isNaN(parsed.getTime())) return monthFromParts(parsed.getFullYear(), parsed.getMonth() + 1);
+    return '';
+  }
+
+  function monthLabel(value) {
+    var match = String(value == null ? '' : value).match(/^(\d{4})-(\d{1,2})$/);
+    if (!match) return String(value == null ? '' : value);
+    var name = FULL_MONTHS[Number(match[2]) - 1];
+    return name ? name + ' ' + match[1] : String(value);
+  }
+
+  /**
+   * Susun opsi dropdown filter bulan: bulan berjalan di atas, diikuti
+   * "Semua Bulan", lalu bulan-bulan lain yang muncul pada data.
+   *
+   * @param {Array<Object>} items Daftar data.
+   * @param {Function} getDate Pengambil tanggal dari satu item.
+   * @param {number} [monthCount=12] Batas jumlah opsi bulan.
+   * @return {Array<{value: string, label: string}>} Opsi dropdown.
+   */
+  function buildMonthOptions(items, getDate, monthCount) {
+    var limit = monthCount === undefined ? 12 : Number(monthCount);
+    if (!isFinite(limit) || limit < 1) limit = 12;
+    var getter = typeof getDate === 'function' ? getDate : function (item) { return item && item.Tanggal; };
+    var current = currentMonthWita();
+    var seen = {};
+
+    (Array.isArray(items) ? items : []).forEach(function (item) {
+      var month = monthOf(getter(item));
+      if (month && month !== current) seen[month] = true;
+    });
+
+    var previous = Object.keys(seen).sort().reverse().slice(0, limit - 1);
+    var options = [{
+      value: current,
+      label: 'Bulan Berjalan — ' + monthLabel(current) + ' (' + current + ')'
+    }];
+    options.push({ value: '', label: 'Semua Bulan' });
+    previous.forEach(function (month) {
+      options.push({ value: month, label: monthLabel(month) + ' (' + month + ')' });
+    });
+    return options;
+  }
+
+  /**
+   * Saring item berdasarkan bulan. Item yang isAlwaysVisible bernilai true
+   * selalu ditampilkan agar pekerjaan terbuka tidak hilang saat ganti bulan.
+   *
+   * @param {Array<Object>} items Daftar data.
+   * @param {string} month Bulan YYYY-MM; '' berarti semua bulan.
+   * @param {Function} getDate Pengambil tanggal dari satu item.
+   * @param {Function} [isAlwaysVisible] Predikat item yang selalu tampil.
+   * @return {Array<Object>} Item hasil filter.
+   */
+  function filterByMonth(items, month, getDate, isAlwaysVisible) {
+    var list = Array.isArray(items) ? items : [];
+    var target = String(month == null ? '' : month).trim();
+    if (!target) return list.slice();
+
+    var getter = typeof getDate === 'function' ? getDate : function (item) { return item && item.Tanggal; };
+    var always = typeof isAlwaysVisible === 'function' ? isAlwaysVisible : null;
+
+    return list.filter(function (item) {
+      if (always && always(item) === true) return true;
+      return monthOf(getter(item)) === target;
+    });
+  }
+
+  function monthOptionsHtml(items, getDate, selected, monthCount) {
+    var active = String(selected == null ? '' : selected);
+    return buildMonthOptions(items, getDate, monthCount).map(function (option) {
+      return '<option value="' + esc(option.value) + '"' +
+        (option.value === active ? ' selected' : '') + '>' + esc(option.label) + '</option>';
+    }).join('');
+  }
+
+  ui.currentMonthWita = currentMonthWita;
+  ui.monthOf = monthOf;
+  ui.monthLabel = monthLabel;
+  ui.buildMonthOptions = buildMonthOptions;
+  ui.filterByMonth = filterByMonth;
+  ui.monthOptionsHtml = monthOptionsHtml;
+
+  /* ------------------------------------------------------------------------
    * Badge status semantik
    * ---------------------------------------------------------------------- */
 
@@ -1176,6 +1338,12 @@
 
   function boot() {
     if (boot.done) return;
+    // Halaman non-operasional (mis. dashboard-so) boleh memuat core-router
+    // hanya untuk helper UI tanpa menjalankan shell router.
+    if (document.body && String(document.body.getAttribute('data-router') || '').toLowerCase() === 'off') {
+      boot.done = true;
+      return;
+    }
     boot.done = true;
 
     state.warehouse = WMS.warehouseCode;
@@ -1197,7 +1365,7 @@
       return;
     }
 
-    WMS.auth.init();
+    if (WMS.auth && typeof WMS.auth.init === 'function') WMS.auth.init();
   }
 
   WMS.router = {

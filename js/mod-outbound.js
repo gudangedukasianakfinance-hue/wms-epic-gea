@@ -15,7 +15,47 @@
   var loadGen = 0;
   var activeStatusTab = 'PICKED';
   var activeOtdFilter = '';
+  var activeMonth = ui.currentMonthWita();
   var searchQuery = '';
+
+  function outboundItemDate(item) {
+    return (item && (item.Tanggal_Order || item.Tanggal_Pick || item.Tanggal_Dispatch)) || '';
+  }
+
+  function outboundGroupDate(group) {
+    if (!group) return '';
+    if (group.orderDate) return group.orderDate;
+    var items = group.items || [];
+    for (var i = 0; i < items.length; i++) {
+      var value = outboundItemDate(items[i]);
+      if (value) return value;
+    }
+    return '';
+  }
+
+  // Status terbuka selalu tampil lintas bulan; hanya DELIVERED/CANCELLED
+  // yang difilter berdasarkan bulan order.
+  function isAlwaysVisibleOutbound(group) {
+    var statuses = Object.keys((group && group.statuses) || {});
+    if (!statuses.length) return true;
+    return statuses.some(function (status) {
+      var value = String(status || '').trim().toUpperCase();
+      return value !== 'DELIVERED' && value !== 'CANCELLED';
+    });
+  }
+
+  function monthFilteredGroups(groups) {
+    return ui.filterByMonth(groups, activeMonth, outboundGroupDate, isAlwaysVisibleOutbound);
+  }
+
+  function refreshMonthOptions() {
+    var select = panel && panel.querySelector('#outbound-month-filter');
+    if (!select) return;
+    select.innerHTML = ui.monthOptionsHtml(state.items, outboundItemDate, activeMonth);
+    var values = Array.prototype.map.call(select.options, function (option) { return option.value; });
+    if (activeMonth && values.indexOf(activeMonth) === -1) activeMonth = ui.currentMonthWita();
+    select.value = activeMonth;
+  }
   var stockMap = null;
   var outboundSummary = null;
   var leadTimeMap = null;
@@ -82,6 +122,9 @@
             '<option value="DELAY">DELAY</option>' +
             '<option value="NONE">Belum dinilai</option>' +
           '</select>' +
+          '<select id="outbound-month-filter" class="select select--sm" aria-label="Filter bulan outbound">' +
+            ui.monthOptionsHtml(state.items, outboundItemDate, activeMonth) +
+          '</select>' +
           '<span class="toolbar__spacer"></span>' +
           '<span class="toolbar__note">Sumber: <code>Outbound_Log</code></span>' +
         '</div>' +
@@ -142,10 +185,11 @@
       var key = noDo ? noDo.toUpperCase() : String(item.ID_Outbound || '').trim().toUpperCase();
       if (!key) return;
       if (!index[key]) {
-        index[key] = { key:key, noDo:noDo || item.ID_Outbound || '', items:[], statuses:{}, otd:{}, qty:0, customers:{}, targets:{}, dispatches:{}, actuals:{}, links:{} };
+        index[key] = { key:key, noDo:noDo || item.ID_Outbound || '', items:[], statuses:{}, otd:{}, qty:0, customers:{}, targets:{}, dispatches:{}, actuals:{}, links:{}, orderDate:'' };
         groups.push(index[key]);
       }
       var group = index[key];
+      if (!group.orderDate) group.orderDate = outboundItemDate(item);
       group.items.push(item);
       group.qty += ui.num(item.Qty);
       var status = String(item.Status_Kirim || '').trim().toUpperCase();
@@ -630,8 +674,9 @@
     // tab status, filter, dan pembangunan baris.
     var groups = groupOutboundItems_(state.items);
     state.groups = groups;
-    updateStatusTabs(groups);
-    setStats(groups);
+    var monthGroups = monthFilteredGroups(groups);
+    updateStatusTabs(monthGroups);
+    setStats(monthGroups);
 
     if (!state.items.length) {
       tbody.innerHTML = ui.tableEmptyRow(COLSPAN, 'Belum ada order outbound', 'Buat picking order pertama atau tunggu data dari tim penjualan.');
@@ -640,7 +685,7 @@
       return;
     }
 
-    var filteredGroups = getFilteredData(groups);
+    var filteredGroups = getFilteredData(monthGroups);
     var visibleGroups = filteredGroups.slice(0, state.visibleLimit);
     tbody.innerHTML = visibleGroups.map(function (group) {
       var statuses = Object.keys(group.statuses), otds = Object.keys(group.otd);
@@ -702,6 +747,7 @@
       state.loaded = true;
       // Silent refresh mempertahankan jumlah baris yang sedang dibuka user.
       if (!opts.silent) state.visibleLimit = ui.TABLE_PAGE_SIZE;
+      refreshMonthOptions();
       renderRows();
     } catch (error) {
       if (gen !== loadGen) return;
@@ -1209,6 +1255,7 @@
     var presetHeader = root.querySelector('template[data-outbound-header-actions]');
     var presetActions = presetHeader ? String(presetHeader.innerHTML || '').trim() : '';
     root.innerHTML = template(presetActions);
+    refreshMonthOptions();
 
     root.addEventListener('click', function (event) {
       var tab = event.target.closest ? event.target.closest('.status-tabs [data-status]') : null;
@@ -1231,6 +1278,12 @@
     var otdFilter = root.querySelector('#outbound-otd-filter');
     if (otdFilter) otdFilter.addEventListener('change', function () {
       activeOtdFilter = otdFilter.value || '';
+      state.visibleLimit = ui.TABLE_PAGE_SIZE;
+      renderRows();
+    });
+    var monthFilter = root.querySelector('#outbound-month-filter');
+    if (monthFilter) monthFilter.addEventListener('change', function () {
+      activeMonth = String(monthFilter.value || '');
       state.visibleLimit = ui.TABLE_PAGE_SIZE;
       renderRows();
     });

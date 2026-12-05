@@ -24,7 +24,7 @@
     .post-toggle{cursor:pointer}
   </style>
 </head>
-<body data-warehouse="EPIC">
+<body data-warehouse="EPIC" data-router="off">
   <main class="so-page">
     <header class="so-head"><span class="so-head-group"><span class="so-logo"><img class="so-logo-img" src="assets/logo-anemone.png" alt="Logo My Anemone" width="34" height="38"></span><h1>Monitoring Stock Opname</h1></span><span id="load-state" class="muted">Memuat…</span><button class="btn btn--ghost btn--sm" data-theme-toggle aria-label="Ganti tema">☾</button><button id="reload" class="btn btn--secondary btn--sm">Muat Ulang</button><a id="back" class="btn btn--primary btn--sm" href="cv-epic.html">Kembali ke Operasional</a></header>
     <section class="so-filters"><select id="filter-entity" class="select"><option value="">Semua Entitas</option><option value="EPIC">CV EPIC</option><option value="GEA">PT GEA</option></select><select id="filter-type" class="select"><option value="">Semua Jenis SO</option><option value="MINGGUAN">SO Mingguan</option><option value="BULANAN">SO Bulanan</option></select><select id="filter-period" class="select"><option value="">Semua Periode</option></select><select id="filter-status" class="select"><option value="">Semua Status</option><option value="DRAFT">Draft</option><option value="PENDING_APPROVAL">Pending Approval</option><option value="APPROVED">Approved</option><option value="REJECTED">Rejected</option></select></section>
@@ -34,7 +34,7 @@
     <section class="so-panel" id="post-count-panel"><h2>Log Transaksi Keluar Setelah Hitung Fisik (SO Berjalan) <span id="post-count-badge" style="display:inline-block;padding:2px 9px;border-radius:999px;background:var(--primary-light);color:var(--primary-color);font-size:12px;font-weight:600;margin-left:8px">0 transaksi</span></h2><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0"><select id="post-filter-sku" class="select select--sm" aria-label="Filter SKU log pasca-hitung"><option value="">Semua SKU</option></select><button id="post-expand-all" class="btn btn--ghost btn--sm" type="button">Buka Semua Rincian</button><button id="post-collapse-all" class="btn btn--ghost btn--sm" type="button">Tutup Semua</button><span id="post-count-summary" class="muted"></span></div><div id="post-count-groups"><div class="empty">Memuat…</div></div></section>
   </main>
   <div class="so-dialog" id="detail-dialog" hidden><section class="so-dialog__card"><div class="so-dialog__top"><h2 id="dialog-title"></h2><button id="dialog-close" class="btn btn--ghost btn--sm">Tutup</button></div><div id="dialog-meta" class="so-dialog__meta"></div><div style="overflow:auto"><table class="so-table"><thead><tr><th>SKU</th><th>Nama Barang</th><th class="num">Sistem Awal</th><th class="num">Pick Pasca-Hitung</th><th class="num">Stok Sistem</th><th class="num">Stok Fisik</th><th class="num">Selisih</th></tr></thead><tbody id="detail-body"></tbody></table></div><div id="decision-actions" class="so-actions" hidden><button id="reject" class="btn btn--danger-ghost">Reject</button><button id="approve" class="btn btn--primary">Approve</button></div></section></div>
-  <script src="js/config.js?v=20261125-audit"></script><script src="js/api.js?v=20261125-audit"></script><script src="js/dashboard-so.js?v=20261127-so-cancel"></script>
+  <script src="js/config.js?v=20261125-audit"></script><script src="js/api.js?v=20261125-audit"></script><script src="js/core-router.js?v=20261205-month-filter"></script><script src="js/dashboard-so.js?v=20261205-month-filter"></script>
 </body></html>
 
 

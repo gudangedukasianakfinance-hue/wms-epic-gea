@@ -16,7 +16,31 @@
   var loadGen = 0;
   var activeStatusTab = 'PENDING_PUTAWAY';
   var activeQcFilter = '';
+  var activeMonth = ui.currentMonthWita();
   var searchQuery = '';
+
+  function inboundMonthDate(item) {
+    return item && item.Tanggal;
+  }
+
+  // Semua status selain PUTAWAY_COMPLETED selalu tampil lintas bulan agar
+  // antrean putaway yang belum selesai tidak hilang saat mengganti bulan.
+  function isAlwaysVisibleInbound(item) {
+    return !isCompletedInbound(item);
+  }
+
+  function monthFilteredItems() {
+    return ui.filterByMonth(state.items, activeMonth, inboundMonthDate, isAlwaysVisibleInbound);
+  }
+
+  function refreshMonthOptions() {
+    var select = panel && panel.querySelector('#inbound-month-filter');
+    if (!select) return;
+    select.innerHTML = ui.monthOptionsHtml(state.items, inboundMonthDate, activeMonth);
+    var values = Array.prototype.map.call(select.options, function (option) { return option.value; });
+    if (activeMonth && values.indexOf(activeMonth) === -1) activeMonth = ui.currentMonthWita();
+    select.value = activeMonth;
+  }
 
   /**
    * Normalisasi status Inbound_Log. "PENDING" adalah alias historis untuk
@@ -98,6 +122,9 @@
             '<option value="karantina">Ada karantina</option>' +
             '<option value="lolos">Tanpa karantina</option>' +
           '</select>' +
+          '<select id="inbound-month-filter" class="select select--sm" aria-label="Filter bulan inbound">' +
+            ui.monthOptionsHtml(state.items, inboundMonthDate, activeMonth) +
+          '</select>' +
           '<span class="toolbar__spacer"></span>' +
           '<span class="toolbar__note">Sumber: <code>Inbound_Log</code></span>' +
         '</div>' +
@@ -124,7 +151,7 @@
 
   function setStats() {
     if (!panel) return;
-    var pending = state.items.filter(function (item) {
+    var pending = monthFilteredItems().filter(function (item) {
       return normalizeInboundStatus(item.Status_Inbound) === 'PENDING_PUTAWAY';
     });
     var qc = 0;
@@ -152,8 +179,9 @@
 
   function updateStatusTabs() {
     if (!panel) return;
-    var counts = { pending: 0, completed: 0, all: state.items.length };
-    state.items.forEach(function (item) {
+    var visibleItems = monthFilteredItems();
+    var counts = { pending: 0, completed: 0, all: visibleItems.length };
+    visibleItems.forEach(function (item) {
       var status = normalizeInboundStatus(item.Status_Inbound);
       if (status === 'PENDING_PUTAWAY') counts.pending++;
       else if (isCompletedInbound(item)) counts.completed++;
@@ -168,7 +196,7 @@
     var status = String(activeStatusTab || '').trim().toUpperCase();
     var qc = String(activeQcFilter || '').trim().toLowerCase();
     var query = String(searchQuery || '').trim().toLowerCase();
-    return state.items.filter(function (item) {
+    return monthFilteredItems().filter(function (item) {
       var itemStatus = normalizeInboundStatus(item.Status_Inbound);
       var itemQc = ui.num(item.Qty_Karantina) > 0 ? 'karantina' : 'lolos';
       var text = [item.ID_Inbound, item.No_PO_SJ, item.Supplier, item.Kode_SKU, item.Nama_Barang, item.Lokasi_Rak, itemStatus].join(' ').toLowerCase();
@@ -263,6 +291,7 @@
 
   function renderRows() {
     updateStatusTabs();
+    setStats();
     var tbody = panel && panel.querySelector('#inbound-body');
     if (!tbody) return;
 
@@ -307,7 +336,7 @@
       state.loaded = true;
       // Silent refresh mempertahankan jumlah baris yang sedang dibuka user.
       if (!opts.silent) state.visibleLimit = ui.TABLE_PAGE_SIZE;
-      setStats();
+      refreshMonthOptions();
       renderRows();
     } catch (error) {
       if (gen !== loadGen) return;
@@ -436,6 +465,7 @@
   function mount(root) {
     panel = root;
     root.innerHTML = template();
+    refreshMonthOptions();
 
     root.addEventListener('click', function (event) {
       var tab = event.target.closest ? event.target.closest('.status-tabs [data-status]') : null;
@@ -458,6 +488,12 @@
     var qcFilter = root.querySelector('#inbound-qc-filter');
     if (qcFilter) qcFilter.addEventListener('change', function () {
       activeQcFilter = qcFilter.value || '';
+      state.visibleLimit = ui.TABLE_PAGE_SIZE;
+      renderRows();
+    });
+    var monthFilter = root.querySelector('#inbound-month-filter');
+    if (monthFilter) monthFilter.addEventListener('change', function () {
+      activeMonth = String(monthFilter.value || '');
       state.visibleLimit = ui.TABLE_PAGE_SIZE;
       renderRows();
     });
