@@ -88,7 +88,7 @@
       logo: 'assets/img/logo-gea.png'
     },
     EPIC: {
-      legalName: 'CV EPIC',
+      legalName: 'CV EDUKASI PRATAMA INSAN CEMERLANG',
       city: 'Denpasar',
       address: 'Jl. Tukad Sanghyang No. 9, Panjer, Denpasar',
       letterhead: 'Jl. Tukad Sanghyang No. 9, Panjer, Denpasar | pratamainsanc@gmail.com | 085113120260',
@@ -1078,7 +1078,7 @@
       '.doc { max-width: 210mm; margin: 18px auto; padding: 18mm; background: #fff; box-shadow: 0 10px 30px rgba(15,23,42,.18); }' +
       '.kop { display: flex; align-items: center; gap: 14px; padding-bottom: 10px; border-bottom: 3px double #111; }' +
       '.kop img { width: 64px; height: 64px; object-fit: contain; flex: 0 0 auto; }' +
-      '.kop__text { flex: 1; text-align: center; }' +
+      '.kop__text { flex: 1; text-align: left; }' +
       '.kop h1 { margin: 0; font-size: 16pt; letter-spacing: .4px; text-transform: uppercase; }' +
       '.kop p { margin: 3px 0 0; font-size: 9.5pt; }' +
       'h2.title { margin: 16px 0 2px; text-align: center; font-size: 14pt; letter-spacing: 1px; text-decoration: underline; text-transform: uppercase; }' +
