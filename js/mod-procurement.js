@@ -1108,8 +1108,7 @@
       '.ttd__box { text-align: center; }' +
       '.ttd__label { font-weight: bold; letter-spacing: .5px; }' +
       '.ttd__company { font-size: 10pt; min-height: 16px; }' +
-      '.materai { width: 84px; height: 50px; margin: 6px auto 4px; border: 1px dashed #666; color: #666; font-size: 8pt; line-height: 1.25; display: flex; align-items: center; justify-content: center; }' +
-      '.ttd__name { margin-top: 6px; font-weight: bold; text-decoration: underline; }' +
+      '.ttd__name { margin-top: 56px; font-weight: bold; text-decoration: underline; }' +
       '.ttd__role { font-size: 10pt; }' +
       '.sign-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 30px; text-align: center; page-break-inside: avoid; }' +
       '.sign-grid__label { font-weight: bold; }' +
@@ -1262,14 +1261,12 @@
         '<div class="ttd__box">' +
           '<div class="ttd__label">PIHAK PERTAMA</div>' +
           '<div class="ttd__company">' + ui.esc(entity.legalName) + '</div>' +
-          '<div class="materai">Meterai<br>Rp 10.000</div>' +
           '<div class="ttd__name">' + ui.esc(doc.pihakPertamaNama || '—') + '</div>' +
           '<div class="ttd__role">' + ui.esc(doc.pihakPertamaJabatan || '') + '</div>' +
         '</div>' +
         '<div class="ttd__box">' +
           '<div class="ttd__label">PIHAK KEDUA</div>' +
           '<div class="ttd__company">' + ui.esc(pihak2Company) + '</div>' +
-          '<div class="materai">Meterai<br>Rp 10.000</div>' +
           '<div class="ttd__name">' + ui.esc(doc.pihakKeduaNama || '—') + '</div>' +
           '<div class="ttd__role">' + ui.esc(doc.pihakKeduaJabatan || '') + '</div>' +
         '</div>' +
@@ -1337,7 +1334,7 @@
       '<h3 class="pasal">Pasal 6 — Ketentuan Penutup</h3>' +
       '<ol class="clauses">' +
         '<li>Hal-hal yang belum diatur dalam Surat Kesepakatan ini akan diselesaikan secara musyawarah oleh kedua belah pihak.</li>' +
-        '<li>Surat Kesepakatan ini dibuat dalam 2 (dua) rangkap bermaterai cukup, masing-masing mempunyai kekuatan hukum yang sama.</li>' +
+        '<li>Surat Kesepakatan ini dibuat dalam 2 (dua) rangkap, masing-masing mempunyai kekuatan hukum yang sama.</li>' +
       '</ol>' +
 
       kesepakatanSignatureHtml(doc, entity, tanggalSurat) +
