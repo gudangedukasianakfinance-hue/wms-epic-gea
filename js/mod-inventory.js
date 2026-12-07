@@ -92,7 +92,7 @@
           '<article class="stat-card">' +
             '<span class="stat-card__label">Stok Menipis</span>' +
             '<strong class="stat-card__value" data-stat="menipis">-</strong>' +
-            '<span class="stat-card__meta">≤ ' + ui.esc(String((WMS.config && WMS.config.LOW_STOCK_THRESHOLD) || 10)) + ' unit aktif</span>' +
+            '<span class="stat-card__meta">&lt;= ' + ui.esc(String((WMS.config && WMS.config.LOW_STOCK_THRESHOLD) || 10)) + ' unit aktif</span>' +
           '</article>' +
         '</div>' +
 
@@ -100,6 +100,38 @@
           '<div class="card__head">' +
             '<div><h3>Rincian Stok</h3><p>Posisi stok terkini per SKU. Klik nama barang untuk membuka Kartu Stok Detail.</p></div>' +
             '<span class="pill" id="stock-count">0 SKU</span>' +
+          '</div>' +
+          '<div class="toolbar">' +
+            ui.searchField('stock-search', 'Cari Kode SKU, nama barang, atau lokasi rak...') +
+            '<select id="stock-filter" class="form-select">' +
+              '<option value="">Semua Status</option>' +
+              '<option value="TERSEDIA">Tersedia</option>' +
+              '<option value="MENIPIS">Stok Menipis</option>' +
+            '</select>' +
+          '</div>' +
+          '<div class="table-wrap">' +
+            '<table class="data-table" id="stock-table">' +
+              '<thead><tr>' +
+                '<th>Kode SKU</th>' +
+                '<th>Nama Barang</th>' +
+                '<th>Lokasi Rak</th>' +
+                '<th class="num">Stok Aktif</th>' +
+                '<th class="num">Stok Karantina</th>' +
+                '<th class="num">Total Stok</th>' +
+                '<th>Status</th>' +
+                '<th>Last Update</th>' +
+              '</tr></thead>' +
+              '<tbody id="stock-body">' + ui.tableLoadingRow(STOCK_COLSPAN, 5) + '</tbody>' +
+            '</table>' +
+          '</div>' +
+        '</div>' +
+      '</section>' +
+
+      '<section class="subpanel" data-subpanel="kartu" hidden>' +
+        '<div class="card">' +
+          '<div class="card__head">' +
+            '<div><h3>Buku Besar Kartu Stok</h3><p>Setiap baris mencatat Saldo_Awal, Qty_Masuk, Qty_Keluar, dan Saldo_Akhir.</p></div>' +
+            '<span class="pill" id="kartu-count">0 mutasi</span>' +
           '</div>' +
           '<div class="toolbar">' +
             '<select id="kartu-sku" class="select select--sm" data-sku-select data-sku-all="true" aria-label="Filter SKU kartu stok" style="min-width:240px">' +
