@@ -972,7 +972,10 @@ function resolveWarehouse_(ctx) {
  * @return {string} Nama lengkap PIC.
  */
 function getSessionPic_(ctx) {
-  const name = ctx && ctx.session ? normalizeText_(ctx.session.namaLengkap) : '';
+  const session = ctx && ctx.session ? ctx.session : {};
+  const name = normalizeText_(
+    session.namaLengkap || session.nama || session.email || session.username
+  );
 
   if (!name) {
     throw createAppError(401, 'Sesi tidak valid. Silakan login kembali.');

@@ -70,6 +70,31 @@ function isBlankBalance_(value) {
  * @return {Object} Ringkasan jumlah perbaikan.
  */
 function reconcileInventoryMaster_(entitas) {
+  const lock = LockService.getScriptLock();
+  const alreadyLocked = typeof lock.hasLock === 'function' && lock.hasLock();
+
+  // Aman dipanggil langsung dari trigger/editor maupun dari jalur mutasi yang
+  // sudah memegang ScriptLock: jangan mengambil/melepas lock dua kali.
+  if (alreadyLocked) return reconcileInventoryMasterBody_(entitas);
+
+  try {
+    if (!lock.tryLock(15000)) {
+      throw createAppError(409, 'Rekonsiliasi stok sedang berjalan. Coba lagi beberapa saat.');
+    }
+
+    return reconcileInventoryMasterBody_(entitas);
+  } finally {
+    try { lock.releaseLock(); } catch (error) {}
+  }
+}
+
+/**
+ * Inti rekonsiliasi; selalu dipanggil dengan ScriptLock sudah dipegang.
+ *
+ * @param {*} entitas Kode/nama gudang.
+ * @return {Object} Ringkasan jumlah perbaikan.
+ */
+function reconcileInventoryMasterBody_(entitas) {
   const warehouse = resolveReconcileWarehouse_(entitas);
   const spreadsheet = getWarehouseSpreadsheet_(warehouse);
   const stockRecords = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.STOK_GUDANG);

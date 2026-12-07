@@ -286,7 +286,8 @@ function getInboundList(ctx) {
   const warehouse = resolveWarehouse_(ctx);
   const spreadsheet = getWarehouseSpreadsheet_(warehouse);
 
-  ensureInboundLogLayout_(spreadsheet);
+  // Jalur baca tidak boleh memigrasikan/menulis header. Migrasi layout tetap
+  // dijalankan oleh createInbound/executePutaway pada jalur mutasi.
   const records = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.INBOUND_LOG);
   const tanggalColumn = records.headerIndex.Tanggal;
   const bulan = normalizeText_(getParam_(ctx, 'bulan') || getParam_(ctx, 'periode'));
@@ -419,14 +420,22 @@ function inboundSortTime_(value) {
  * @return {Object} Ringkasan hasil putaway.
  */
 function executePutaway(ctx) {
-  const lock = LockService.getScriptLock();
-  try {
-  if (!lock.tryLock(15000)) throw createAppError(409, 'Transaksi stok lain sedang diproses. Coba lagi beberapa saat.');
   const warehouse = resolveWarehouse_(ctx);
   const idInbound = normalizeText_(getRequiredParam_(ctx, 'idInbound'));
   const requestedLokasiRak = normalizeText_(getOptionalParam_(ctx, 'lokasiRak'));
   const pdfBase64 = normalizeText_(getOptionalParam_(ctx, 'fileBase64')) || normalizeText_(getOptionalParam_(ctx, 'pdfBase64'));
   const pdfFileName = normalizeText_(getOptionalParam_(ctx, 'fileName') || getOptionalParam_(ctx, 'pdfFileName'));
+
+  // Drive I/O tidak boleh berjalan sambil memegang ScriptLock: upload PDF
+  // diselesaikan lebih dulu, lalu URL-nya dicatat saat mutasi sheet.
+  let linkPdf = '';
+  if (pdfBase64 && pdfFileName) {
+    linkPdf = savePdfFile_(warehouse, pdfBase64, pdfFileName).getUrl();
+  }
+
+  const lock = LockService.getScriptLock();
+  try {
+  if (!lock.tryLock(15000)) throw createAppError(409, 'Transaksi stok lain sedang diproses. Coba lagi beberapa saat.');
   const spreadsheet = getWarehouseSpreadsheet_(warehouse);
 
   ensureInboundLogLayout_(spreadsheet);
@@ -557,8 +566,8 @@ function executePutaway(ctx) {
     inboundUpdate.Lokasi_Rak = lokasiRak;
   }
 
-  if (pdfBase64 && pdfFileName) {
-    inboundUpdate.Link_PDF = savePdfFile_(warehouse, pdfBase64, pdfFileName).getUrl();
+  if (linkPdf) {
+    inboundUpdate.Link_PDF = linkPdf;
   }
   updateRecordFields_(inboundRecords, inboundRow.rowNumber, inboundUpdate);
 

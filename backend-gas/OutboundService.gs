@@ -959,6 +959,16 @@ function createPicking(ctx) {
  */
 function dispatchOutbound(ctx) {
   const warehouse = resolveWarehouse_(ctx);
+  const pdfBase64 = getOptionalParam_(ctx, 'fileBase64') || getOptionalParam_(ctx, 'pdfBase64');
+  const pdfFileName = normalizeText_(getOptionalParam_(ctx, 'fileName') || getOptionalParam_(ctx, 'pdfFileName'));
+
+  // Upload PDF diselesaikan sebelum ScriptLock diambil agar lock tidak
+  // menahan seluruh transaksi stok selama operasi Drive.
+  let linkPdf = '';
+  if (pdfBase64 && pdfFileName) {
+    linkPdf = savePdfFile_(warehouse, pdfBase64, pdfFileName).getUrl();
+  }
+
   const lock = LockService.getScriptLock();
   try {
     if (!lock.tryLock(15000)) throw createAppError(409, 'Dispatch lain sedang diproses. Coba lagi beberapa saat.');
@@ -989,12 +999,6 @@ function dispatchOutbound(ctx) {
       if (!sku || !(qty > 0)) throw createAppError(400, 'SKU atau Qty tidak valid pada order ' + noDo + '.');
     });
 
-    const pdfBase64 = getOptionalParam_(ctx, 'fileBase64') || getOptionalParam_(ctx, 'pdfBase64');
-    const pdfFileName = normalizeText_(getOptionalParam_(ctx, 'fileName') || getOptionalParam_(ctx, 'pdfFileName'));
-    let linkPdf = '';
-    if (pdfBase64 && pdfFileName) {
-      linkPdf = savePdfFile_(warehouse, pdfBase64, pdfFileName).getUrl();
-    }
     const dispatchInput = normalizeText_(getOptionalParam_(ctx, 'tglDispatch') || getOptionalParam_(ctx, 'tanggalDispatch') || getOptionalParam_(ctx, 'tglKirim'));
     if (dispatchInput && !isValidIsoDate_(dispatchInput)) throw createAppError(400, 'Format tanggal dispatch harus yyyy-MM-dd.');
     const pic = getSessionPic_(ctx);

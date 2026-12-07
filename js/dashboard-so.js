@@ -2,6 +2,14 @@
   'use strict';
   var raw = null;
   try { raw = JSON.parse(global.sessionStorage.getItem('wms.session.v1') || 'null'); } catch (e) {}
+
+  // Cek kedaluwarsa secara proaktif: hapus sesi dan kembali ke halaman
+  // operasional tanpa menunggu respons 401 dari server.
+  if (raw && raw.expiresAtMs && Date.now() >= Number(raw.expiresAtMs)) {
+    try { global.sessionStorage.removeItem('wms.session.v1'); } catch (e) {}
+    raw = null;
+  }
+
   var role = String(raw && raw.user && raw.user.role || '').toUpperCase();
   var allowed = ['SUPERVISOR', 'SPV', 'HOD'].indexOf(role) >= 0;
   function operationalPage() {

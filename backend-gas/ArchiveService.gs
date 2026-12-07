@@ -424,104 +424,133 @@ function runMonthlyArchiveJob(options) {
   const dryRun = opts.dryRun === true ||
     normalizeText_(opts.dryRun).toLowerCase() === 'true';
   const dibuatOleh = normalizeText_(opts.dibuatOleh || opts.createdBy) || 'Sistem WMS';
+  const masterSpreadsheet = getMasterSpreadsheet_();
+  const summary = {
+    status: dryRun ? 'dry-run' : 'completed',
+    periodeYYYYMM: period.periodeYYYYMM,
+    namaBulan: period.namaBulan,
+    label: period.label,
+    dryRun: dryRun,
+    folderName: ARCHIVE_FOLDER_NAME,
+    entities: [],
+    created: 0,
+    skipped: 0,
+    failed: 0
+  };
 
-  const lock = LockService.getScriptLock();
-
-  if (!lock.tryLock(30000)) {
-    throw createAppError(409, 'Proses arsip bulanan sedang berjalan. Coba lagi beberapa saat.');
-  }
-
-  try {
-    const masterSpreadsheet = getMasterSpreadsheet_();
-    const registry = dryRun
-      ? readArchiveRegistryIfExists_(masterSpreadsheet)
-      : ensureArchiveRegistry_(masterSpreadsheet);
-    const folder = dryRun ? null : getOrCreateArchiveFolder_();
-    const summary = {
-      status: dryRun ? 'dry-run' : 'completed',
-      periodeYYYYMM: period.periodeYYYYMM,
-      namaBulan: period.namaBulan,
-      label: period.label,
-      dryRun: dryRun,
-      folderName: ARCHIVE_FOLDER_NAME,
-      entities: [],
-      created: 0,
-      skipped: 0,
-      failed: 0
+  OPERATIONAL_WAREHOUSE_CODES.forEach(function (entitas) {
+    const config = CONFIG.WAREHOUSES[entitas];
+    const entityResult = {
+      entitas: entitas,
+      action: '',
+      fileId: '',
+      fileName: '',
+      message: ''
     };
 
-    OPERATIONAL_WAREHOUSE_CODES.forEach(function (entitas) {
-      const config = CONFIG.WAREHOUSES[entitas];
-      const entityResult = {
-        entitas: entitas,
-        action: '',
-        fileId: '',
-        fileName: '',
-        message: ''
-      };
+    if (!config || !normalizeText_(config.sheetId)) {
+      entityResult.action = 'failed';
+      entityResult.message = 'Konfigurasi spreadsheet entitas tidak ditemukan.';
+      summary.failed++;
+      summary.entities.push(entityResult);
+      return;
+    }
 
-      if (!config || !normalizeText_(config.sheetId)) {
-        entityResult.action = 'failed';
-        entityResult.message = 'Konfigurasi spreadsheet entitas tidak ditemukan.';
-        summary.failed++;
-        summary.entities.push(entityResult);
-        return;
+    // Fase 1 — lock singkat hanya untuk membaca/menyiapkan registry.
+    // Pemeriksaan file Drive dilakukan di luar lock (lihat di bawah).
+    let existing = null;
+    let existingFileId = '';
+    let existingFileName = '';
+    let phase1Lock = LockService.getScriptLock();
+
+    try {
+      if (!phase1Lock.tryLock(15000)) {
+        throw createAppError(409, 'Proses arsip bulanan sedang berjalan. Coba lagi beberapa saat.');
       }
 
-      const existing = findArchiveRegistryEntry_(registry, entitas, period.periodeYYYYMM);
+      const registry = dryRun
+        ? readArchiveRegistryIfExists_(masterSpreadsheet)
+        : ensureArchiveRegistry_(masterSpreadsheet);
+      existing = findArchiveRegistryEntry_(registry, entitas, period.periodeYYYYMM);
 
       if (existing) {
-        const existingFileId = getArchiveRecordValue_(existing.record, ['Spreadsheet_ID']);
+        existingFileId = getArchiveRecordValue_(existing.record, ['Spreadsheet_ID']);
+        existingFileName = getArchiveRecordValue_(existing.record, ['Nama_File']);
+      }
+    } finally {
+      try { phase1Lock.releaseLock(); } catch (error) {}
+    }
 
-        if (archiveFileExists_(existingFileId)) {
-          entityResult.action = 'skipped';
-          entityResult.fileId = existingFileId;
-          entityResult.fileName = getArchiveRecordValue_(existing.record, ['Nama_File']);
-          entityResult.message = 'Arsip periode ini sudah ada; tidak membuat copy ganda.';
-          summary.skipped++;
-          summary.entities.push(entityResult);
-          return;
-        }
+    // Drive read di luar lock.
+    if (existing && archiveFileExists_(existingFileId)) {
+      entityResult.action = 'skipped';
+      entityResult.fileId = existingFileId;
+      entityResult.fileName = existingFileName;
+      entityResult.message = 'Arsip periode ini sudah ada; tidak membuat copy ganda.';
+      summary.skipped++;
+      summary.entities.push(entityResult);
+      return;
+    }
+
+    if (dryRun) {
+      entityResult.action = existing ? 'would-replace' : 'would-create';
+      entityResult.fileName = buildArchiveFileName_(entitas, period);
+      entityResult.message = 'Dry-run: tidak ada file atau registry yang ditulis.';
+      summary.entities.push(entityResult);
+      return;
+    }
+
+    // Fase 2 — Drive I/O (copy file) sepenuhnya di luar ScriptLock.
+    let copyFile;
+    const fileName = buildArchiveFileName_(entitas, period);
+
+    try {
+      const folder = getOrCreateArchiveFolder_();
+      const sourceFile = DriveApp.getFileById(config.sheetId);
+      copyFile = sourceFile.makeCopy(fileName, folder);
+    } catch (error) {
+      entityResult.action = 'failed';
+      entityResult.message = error && error.message ? error.message : String(error);
+      summary.failed++;
+      summary.entities.push(entityResult);
+      return;
+    }
+
+    // Fase 3 — lock singkat hanya untuk upsert metadata registry.
+    let phase3Lock = LockService.getScriptLock();
+
+    try {
+      if (!phase3Lock.tryLock(15000)) {
+        throw createAppError(409, 'Proses arsip bulanan sedang berjalan. Coba lagi beberapa saat.');
       }
 
-      if (dryRun) {
-        entityResult.action = existing ? 'would-replace' : 'would-create';
-        entityResult.fileName = buildArchiveFileName_(entitas, period);
-        entityResult.message = 'Dry-run: tidak ada file atau registry yang ditulis.';
-        summary.entities.push(entityResult);
-        return;
-      }
+      const registry = ensureArchiveRegistry_(masterSpreadsheet);
+      const existingNow = findArchiveRegistryEntry_(registry, entitas, period.periodeYYYYMM);
+      const registryRecord = buildArchiveRegistryRecord_(entitas, period, copyFile, dibuatOleh);
 
-      try {
-        const sourceFile = DriveApp.getFileById(config.sheetId);
-        const fileName = buildArchiveFileName_(entitas, period);
-        const copyFile = sourceFile.makeCopy(fileName, folder);
-        const registryRecord = buildArchiveRegistryRecord_(entitas, period, copyFile, dibuatOleh);
+      upsertArchiveRegistryEntry_(registry, registryRecord);
 
-        upsertArchiveRegistryEntry_(registry, registryRecord);
+      entityResult.action = existingNow ? 'replaced' : 'created';
+      entityResult.fileId = copyFile.getId();
+      entityResult.fileName = copyFile.getName();
+      entityResult.message = 'Snapshot arsip berhasil dibuat. Log aktif tidak diubah.';
+      summary.created++;
+      summary.entities.push(entityResult);
+    } catch (error) {
+      entityResult.action = 'failed';
+      entityResult.message = error && error.message ? error.message : String(error);
+      summary.failed++;
+      summary.entities.push(entityResult);
+    } finally {
+      try { phase3Lock.releaseLock(); } catch (error) {}
+    }
+  });
 
-        entityResult.action = existing ? 'replaced' : 'created';
-        entityResult.fileId = copyFile.getId();
-        entityResult.fileName = copyFile.getName();
-        entityResult.message = 'Snapshot arsip berhasil dibuat. Log aktif tidak diubah.';
-        summary.created++;
-        summary.entities.push(entityResult);
-      } catch (error) {
-        entityResult.action = 'failed';
-        entityResult.message = error && error.message ? error.message : String(error);
-        summary.failed++;
-        summary.entities.push(entityResult);
-      }
-    });
+  summary.status = summary.failed > 0
+    ? (dryRun ? 'dry-run-with-errors' : 'completed-with-errors')
+    : (dryRun ? 'dry-run' : 'completed');
 
-    summary.status = summary.failed > 0
-      ? (dryRun ? 'dry-run-with-errors' : 'completed-with-errors')
-      : (dryRun ? 'dry-run' : 'completed');
-
-    return summary;
-  } finally {
-    try { lock.releaseLock(); } catch (error) {}
-  }
+  return summary;
 }
 
 /**

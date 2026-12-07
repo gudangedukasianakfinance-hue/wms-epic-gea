@@ -107,7 +107,7 @@
         { field: 'Supplier', header: 'Supplier' },
         { field: 'Kode_SKU', header: 'Kode SKU' },
         { field: 'Nama_Barang', header: 'Nama Barang' },
-        { field: 'Qty_Terima', header: 'Qty Terima' },
+        { field: 'Qty_RCV', fallbackField: 'Qty_Terima', header: 'Qty Terima' },
         { field: 'Status_Inbound', header: 'Status' }
       ]
     },
@@ -636,6 +636,26 @@
       + '</div></div>';
   }
 
+  /**
+   * Nilai kolom laporan dengan dukungan fallback nama field lama.
+   * Contoh: Qty_RCV (skema baru) -> Qty_Terima (data lama).
+   *
+   * @param {Object} item Baris data.
+   * @param {{field: string, fallbackField?: string}} column Definisi kolom.
+   * @return {*} Nilai kolom.
+   */
+  function columnValue(item, column) {
+    if (!item || !column) return '';
+
+    var value = item[column.field];
+
+    if ((value === undefined || value === null || value === '') && column.fallbackField) {
+      value = item[column.fallbackField];
+    }
+
+    return value;
+  }
+
   function renderTable(items) {
     var table = document.getElementById('laporan-preview-table');
     if (!table) return;
@@ -659,7 +679,7 @@
     } else {
       body = items.map(function (item) {
         return '<tr>' + columns.map(function (column) {
-          var value = item ? item[column.field] : '';
+          var value = columnValue(item, column);
           var display = value === undefined || value === null || value === '' ? '—' : value;
           return '<td>' + escapeHtml(display) + '</td>';
         }).join('') + '</tr>';
@@ -923,7 +943,7 @@
 
     (Array.isArray(items) ? items : []).forEach(function (item) {
       lines.push(cols.map(function (column) {
-        return csvEscape(item ? item[column.field] : '');
+        return csvEscape(columnValue(item, column));
       }).join(','));
     });
 

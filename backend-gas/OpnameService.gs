@@ -1487,6 +1487,23 @@ function syncRekapSoMaster_(workspaceKey, sessionSummary) {
  * @return {Object} Ringkasan { EPIC, GEA, errors }.
  */
 function resyncRekapSoMasterAll_(ctx) {
+  const session = ctx && ctx.session ? ctx.session : null;
+  const targets = OPERATIONAL_WAREHOUSE_CODES.filter(function (warehouse) {
+    // Pemanggilan internal/manual tanpa sesi tetap menyelaraskan semua gudang.
+    if (!session) return true;
+
+    if (typeof hasWarehouseAccess_ === 'function') {
+      return hasWarehouseAccess_(session.aksesGudang, warehouse);
+    }
+
+    const access = normalizeWarehouseCode_(session.aksesGudang);
+    return access === 'ALL' || access === warehouse;
+  });
+
+  if (!targets.length) {
+    throw createAppError(403, 'Akses ditolak untuk gudang tersebut.');
+  }
+
   const lock = LockService.getScriptLock();
   const summary = { EPIC: null, GEA: null, errors: [] };
 
@@ -1495,7 +1512,7 @@ function resyncRekapSoMasterAll_(ctx) {
       throw createAppError(409, 'Proses selaraskan rekap SO sedang berjalan. Coba lagi beberapa saat.');
     }
 
-    OPERATIONAL_WAREHOUSE_CODES.forEach(function (warehouse) {
+    targets.forEach(function (warehouse) {
       try {
         summary[warehouse] = syncRekapSoMaster_(warehouse, null);
       } catch (error) {
@@ -1631,6 +1648,50 @@ function appendKartuStokBatch_(spreadsheet, entries) {
 }
 
 /**
+ * Snapshot seluruh isi sheet (termasuk header) untuk rollback kompensasi.
+ *
+ * @param {Sheet} sheet Sheet sumber.
+ * @return {{lastRow: number, values: Array<Array<*>>}}
+ */
+function snapshotSheetRows_(sheet) {
+  if (!sheet) return { lastRow: 0, values: [] };
+
+  const lastRow = sheet.getLastRow();
+  const lastColumn = sheet.getLastColumn();
+
+  return {
+    lastRow: lastRow,
+    values: lastRow > 0 && lastColumn > 0
+      ? sheet.getRange(1, 1, lastRow, lastColumn).getValues()
+      : []
+  };
+}
+
+/**
+ * Mengembalikan isi sheet ke snapshot. Baris baru yang sempat ditambahkan
+ * dihapus lebih dulu agar jumlah baris kembali seperti semula.
+ *
+ * @param {Sheet} sheet Sheet target.
+ * @param {{lastRow: number, values: Array<Array<*>>}} snapshot Snapshot.
+ * @return {void}
+ */
+function restoreSheetRows_(sheet, snapshot) {
+  if (!sheet || !snapshot) return;
+
+  const currentLastRow = sheet.getLastRow();
+
+  if (currentLastRow > snapshot.lastRow) {
+    sheet.deleteRows(snapshot.lastRow + 1, currentLastRow - snapshot.lastRow);
+  }
+
+  if (snapshot.values.length && snapshot.values[0].length) {
+    sheet
+      .getRange(1, 1, snapshot.values.length, snapshot.values[0].length)
+      .setValues(snapshot.values);
+  }
+}
+
+/**
  * Approve/reject seluruh item PENDING_APPROVAL dalam satu sesi SO secara
  * atomik dan batch: satu script lock, satu kali baca Stock_Opname/Stok_Gudang,
  * satu kali tulis perubahan, dan satu kali sync Rekap_SO_Master.
@@ -1654,6 +1715,7 @@ function decideSoDashboardSession(ctx) {
 
     const spreadsheet = getWarehouseSpreadsheet_(warehouse);
     const opnameRecords = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.STOCK_OPNAME);
+    const opnameSnapshot = snapshotSheetRows_(opnameRecords.sheet);
     const matches = opnameRecords.rows.filter(function (entry) {
       const id = normalizeText_(entry.record.ID_SO);
       return id === sessionId || id.indexOf(sessionId + '-') === 0;
@@ -1676,10 +1738,16 @@ function decideSoDashboardSession(ctx) {
 
     let stockRecords = null;
     let outboundRecords = null;
+    let stockSnapshot = null;
+    let kartuSheet = null;
+    let kartuSnapshot = null;
     const stockBySku = {};
 
     if (decision === 'APPROVED') {
       stockRecords = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.STOK_GUDANG);
+      stockSnapshot = snapshotSheetRows_(stockRecords.sheet);
+      kartuSheet = spreadsheet.getSheetByName(CONFIG.TABS.KARTU_STOK);
+      kartuSnapshot = kartuSheet ? snapshotSheetRows_(kartuSheet) : null;
       stockRecords.rows.forEach(function (row) {
         const key = normalizeText_(row.record.Kode_SKU).toUpperCase();
         if (!key || Object.prototype.hasOwnProperty.call(stockBySku, key)) return;
@@ -1795,32 +1863,43 @@ function decideSoDashboardSession(ctx) {
       });
     });
 
-    if (decision === 'APPROVED') {
-      if (Object.keys(stockUpdates).length) {
-        batchUpdateRecordFields_(stockRecords, stockUpdates);
-      }
-      if (newStockRecords.length) {
-        appendRecordsBatch_(stockRecords, newStockRecords);
-      }
-
-      const kartuResults = appendKartuStokBatch_(spreadsheet, kartuEntries);
-      const mutationBySo = {};
-
-      kartuResults.forEach(function (mutation, index) {
-        const entry = kartuEntries[index];
-        if (entry) mutationBySo[normalizeText_(entry.referensiId)] = mutation.idMutasi;
-      });
-
-      results.forEach(function (result) {
-        if (result.selisih === 0) return;
-        if (mutationBySo[normalizeText_(result.idSo)]) {
-          result.idMutasi = mutationBySo[normalizeText_(result.idSo)];
+    try {
+      if (decision === 'APPROVED') {
+        if (Object.keys(stockUpdates).length) {
+          batchUpdateRecordFields_(stockRecords, stockUpdates);
         }
-      });
-    }
+        if (newStockRecords.length) {
+          appendRecordsBatch_(stockRecords, newStockRecords);
+        }
 
-    batchUpdateRecordFields_(opnameRecords, opnameUpdates);
-    syncRekapSoMaster_(warehouse, null);
+        const kartuResults = appendKartuStokBatch_(spreadsheet, kartuEntries);
+        const mutationBySo = {};
+
+        kartuResults.forEach(function (mutation, index) {
+          const entry = kartuEntries[index];
+          if (entry) mutationBySo[normalizeText_(entry.referensiId)] = mutation.idMutasi;
+        });
+
+        results.forEach(function (result) {
+          if (result.selisih === 0) return;
+          if (mutationBySo[normalizeText_(result.idSo)]) {
+            result.idMutasi = mutationBySo[normalizeText_(result.idSo)];
+          }
+        });
+      }
+
+      batchUpdateRecordFields_(opnameRecords, opnameUpdates);
+      syncRekapSoMaster_(warehouse, null);
+    } catch (error) {
+      // Rollback kompensasi: jangan biarkan Stok_Gudang/Kartu_Stok berubah
+      // tanpa status SO dan rekap yang konsisten bila salah satu langkah gagal.
+      if (decision === 'APPROVED') {
+        try { restoreSheetRows_(stockRecords && stockRecords.sheet, stockSnapshot); } catch (rollbackStockError) {}
+        try { restoreSheetRows_(kartuSheet, kartuSnapshot); } catch (rollbackKartuError) {}
+      }
+      try { restoreSheetRows_(opnameRecords.sheet, opnameSnapshot); } catch (rollbackOpnameError) {}
+      throw error;
+    }
 
     return {
       entitas: warehouse,

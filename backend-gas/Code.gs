@@ -8,8 +8,8 @@
  *   GET   ?action=...&token=...&warehouse=...
  *
  * Webhook internal AppSheet (tanpa JWT browser):
- *   POST  { action: "INBOUND_PUTAWAY", warehouse, appsheetWebhookKey,
- *           idInbound, lokasiRak? }
+ *   POST  { action: "INBOUND_PUTAWAY" | "SYNC_INBOUND_PUTAWAY", warehouse,
+ *           appsheetWebhookKey, ... }
  *   Kunci harus sama dengan Script Property APPSHEET_WEBHOOK_KEY.
  *   Jika properti kosong, jalur webhook dinonaktifkan.
  *   PIC audit trail menggunakan identitas tetap "AppSheet Mobile".
@@ -45,6 +45,10 @@ const API_ROUTE_DEFINITIONS = {};
  */
 const APPSHEET_WEBHOOK_PROPERTY = 'APPSHEET_WEBHOOK_KEY';
 const APPSHEET_WEBHOOK_ACTION = 'INBOUND_PUTAWAY';
+const APPSHEET_WEBHOOK_ACTIONS = {
+  INBOUND_PUTAWAY: true,
+  SYNC_INBOUND_PUTAWAY: true
+};
 const APPSHEET_WEBHOOK_DEFAULT_PIC = 'AppSheet Mobile';
 
 
@@ -81,39 +85,7 @@ function registerRoute(action, definition) {
  */
 function doPost(e) {
   resetRequestCaches_();
-  const body = parsePostBodyForSync_(e);
-  const syncAction = body && body.action ? String(body.action).trim().toUpperCase() : '';
-
-  switch (syncAction) {
-    case 'SYNC_INBOUND_PUTAWAY':
-      try {
-        const data = InboundService.syncCompletedPutawayFromSheet(
-          body.dbId || body.warehouse,
-          body.userEmail || body.pic
-        );
-        return createJsonResponse_(buildSuccessResponse_('Sinkronisasi putaway AppSheet berhasil.', data));
-      } catch (error) {
-        console.error('[SYNC_INBOUND_PUTAWAY] Sinkronisasi gagal: ' +
-          (error && error.stack ? error.stack : String(error)));
-        return createJsonResponse_(toErrorResponse_(error));
-      }
-    default:
-      break;
-  }
-
   return handleApiRequest_(e, 'POST');
-}
-
-/** Membaca JSON POST untuk dispatch action sinkronisasi langsung. */
-function parsePostBodyForSync_(event) {
-  const contents = event && event.postData && event.postData.contents;
-  if (!contents) return null;
-  try {
-    const parsed = JSON.parse(contents);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
-  } catch (error) {
-    return null;
-  }
 }
 
 /**
@@ -177,7 +149,7 @@ function getAppsheetWebhookKey_() {
  * @return {boolean} True jika webhook sah.
  */
 function isAppsheetWebhookRequest_(request, method) {
-  if (!request || request.action !== APPSHEET_WEBHOOK_ACTION) return false;
+  if (!request || !APPSHEET_WEBHOOK_ACTIONS[request.action]) return false;
   if (String(method == null ? '' : method).toUpperCase() !== 'POST') return false;
 
   const params = request.params || {};
@@ -232,16 +204,71 @@ function secureEqualsFallback_(left, right) {
 function resolveAppsheetWebhookSession_(request, method) {
   if (!isAppsheetWebhookRequest_(request, method)) return null;
 
-  const params = request && request.params ? request.params : {};
-  const payloadPic = normalizeText_(params.pic || params.userEmail || params.user_email);
-
+  // Identitas webhook tidak boleh berasal dari payload klien. AppSheet resmi
+  // memakai identitas tetap agar audit trail tidak dapat dipalsukan.
   return {
-    namaLengkap: payloadPic || APPSHEET_WEBHOOK_DEFAULT_PIC,
+    namaLengkap: APPSHEET_WEBHOOK_DEFAULT_PIC,
     username: 'appsheet-webhook',
     role: 'STAFF',
     aksesGudang: request.warehouse,
     source: 'APPSHEET_WEBHOOK'
   };
+}
+
+/**
+ * Normalisasi target gudang dari parameter route. Menerima kode EPIC/GEA
+ * maupun nama entitas ("CV EPIC", "PT GEA").
+ *
+ * @param {*} value Nilai target.
+ * @return {string} Kode gudang atau string kosong.
+ */
+function normalizeRouteWarehouseTarget_(value) {
+  const text = normalizeText_(value).toUpperCase();
+
+  if (!text) return '';
+  if (text.indexOf('EPIC') !== -1) return 'EPIC';
+  if (text.indexOf('GEA') !== -1) return 'GEA';
+  return text;
+}
+
+/**
+ * Pemeriksaan akses gudang dengan fallback agar Code.gs tetap aman bila
+ * AuthService belum dimuat (mis. unit test terisolasi).
+ *
+ * @param {*} aksesGudang Nilai Akses_Gudang sesi.
+ * @param {*} targetWarehouse Kode gudang target.
+ * @return {boolean} True jika diizinkan.
+ */
+function routeHasWarehouseAccess_(aksesGudang, targetWarehouse) {
+  if (typeof hasWarehouseAccess_ === 'function') {
+    return hasWarehouseAccess_(aksesGudang, targetWarehouse);
+  }
+
+  const access = normalizeWarehouseCode_(aksesGudang);
+  const target = normalizeWarehouseCode_(targetWarehouse);
+  return access === 'ALL' || (target !== '' && access === target);
+}
+
+/**
+ * Menolak request bila sesi tidak memiliki akses ke target gudang.
+ *
+ * @param {Object} context Context route.
+ * @param {*} targetWarehouse Kode gudang target.
+ * @return {void}
+ * @throws {Error} AppError 401/403.
+ */
+function assertRouteWarehouseAccess_(context, targetWarehouse) {
+  const session = context && context.session;
+
+  if (!session) {
+    throw createAppError(401, 'Sesi tidak valid. Silakan login kembali.');
+  }
+
+  const target = normalizeRouteWarehouseTarget_(targetWarehouse);
+
+  if (!routeHasWarehouseAccess_(session.aksesGudang, target)) {
+    throw createAppError(403, 'Akses ditolak untuk gudang tersebut.');
+  }
 }
 
 /**
@@ -260,6 +287,10 @@ function dispatchRequest_(request, method) {
 
   if (!route) {
     throw createAppError(400, 'Action tidak dikenal: ' + request.action);
+  }
+
+  if (route.method && String(route.method).toUpperCase() !== String(method || '').toUpperCase()) {
+    throw createAppError(405, 'Action ini hanya mendukung HTTP ' + String(route.method).toUpperCase() + '.');
   }
 
   let session = null;
@@ -546,6 +577,19 @@ registerRoute('INBOUND_PUTAWAY', {
   }
 });
 
+registerRoute('SYNC_INBOUND_PUTAWAY', {
+  method: 'POST',
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Sinkronisasi putaway AppSheet berhasil.',
+  handler: function (context) {
+    return InboundService.syncCompletedPutawayFromSheet(
+      context.warehouse,
+      getSessionPic_(context)
+    );
+  }
+});
+
 /* --------------------------------------------------------------------------
  * Modul 2 — Outbound
  * ------------------------------------------------------------------------ */
@@ -766,10 +810,16 @@ registerRoute('INVENTORY_REBUILD', {
   handler: function (context) {
     const explicit = normalizeText_(context.get('targetEntitas'));
     const requestedWarehouse = normalizeText_(context.get('warehouse'));
+    const access = normalizeWarehouseCode_(context.session && context.session.aksesGudang);
+    let target = normalizeRouteWarehouseTarget_(explicit || requestedWarehouse);
 
-    return InventoryService.rebuildInventoryFromSourceLogs(
-      explicit || requestedWarehouse || null
-    );
+    // Tanpa target eksplisit, supervisor satu gudang hanya boleh merebuild
+    // gudangnya sendiri. Hanya akses ALL yang boleh merebuild keduanya.
+    if (!target) target = access === 'ALL' ? '' : access;
+
+    assertRouteWarehouseAccess_(context, target);
+
+    return InventoryService.rebuildInventoryFromSourceLogs(target || null);
   }
 });
 
@@ -778,16 +828,25 @@ registerRoute('OUTBOUND_RECONCILE', {
   requireWarehouse: false,
   successMessage: 'Rekonsiliasi outbound selesai.',
   handler: function (context) {
-    const warehouse = normalizeText_(context.get('warehouse'));
+    const requestedWarehouse = normalizeText_(context.get('warehouse'));
     const rawDryRun = context.get('dryRun');
     const dryRun = rawDryRun === true || normalizeText_(rawDryRun).toUpperCase() === 'TRUE';
     const options = { dryRun: dryRun };
+    const requestedTarget = normalizeRouteWarehouseTarget_(requestedWarehouse);
+    const targets = requestedTarget ? [requestedTarget] : OPERATIONAL_WAREHOUSE_CODES.slice();
+    const allowedTargets = targets.filter(function (code) {
+      return routeHasWarehouseAccess_(context.session && context.session.aksesGudang, code);
+    });
 
-    if (warehouse) {
-      return OutboundService.reconcileWarehouseOutbound(warehouse, options);
+    if (!allowedTargets.length) {
+      throw createAppError(403, 'Akses ditolak untuk gudang tersebut.');
     }
 
-    return OPERATIONAL_WAREHOUSE_CODES.map(function (code) {
+    if (allowedTargets.length === 1) {
+      return OutboundService.reconcileWarehouseOutbound(allowedTargets[0], options);
+    }
+
+    return allowedTargets.map(function (code) {
       return OutboundService.reconcileWarehouseOutbound(code, options);
     });
   }
@@ -863,6 +922,12 @@ registerRoute('SO_DASHBOARD_DECISION', {
   requireWarehouse: false,
   successMessage: 'Keputusan sesi Stock Opname berhasil disimpan.',
   handler: function (context) {
+    const target = normalizeRouteWarehouseTarget_(context.get('entitas'));
+
+    if (target) {
+      assertRouteWarehouseAccess_(context, target);
+    }
+
     return OpnameService.decideSoDashboardSession(context);
   }
 });

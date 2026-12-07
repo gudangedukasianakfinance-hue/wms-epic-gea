@@ -247,11 +247,23 @@ function blankFillProcurementColumn_(sheet, column, defaultValue) {
 function getProcurementList(ctx) {
   const warehouse = resolveWarehouse_(ctx);
   const spreadsheet = getWarehouseSpreadsheet_(warehouse);
-
-  ensureProcurementSheet(spreadsheet);
-  const records = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.PENGAJUAN_ORDER);
   const bulan = normalizeText_(getParam_(ctx, 'bulan') || getParam_(ctx, 'periode'));
   const search = normalizeText_(getParam_(ctx, 'search'));
+
+  // Jalur baca murni: jangan membuat tab atau memigrasikan header di sini.
+  // Migrasi tetap dilakukan oleh createProcurement/approve pada jalur mutasi.
+  const sheet = spreadsheet.getSheetByName(CONFIG.TABS.PENGAJUAN_ORDER);
+
+  if (!sheet || sheet.getLastRow() < 1 || sheet.getLastColumn() < 1) {
+    return {
+      warehouse: warehouse,
+      items: [],
+      total: 0,
+      meta: buildListMeta_(bulan, 0, 0)
+    };
+  }
+
+  const records = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.PENGAJUAN_ORDER);
 
   const groups = {};
   const order = [];
