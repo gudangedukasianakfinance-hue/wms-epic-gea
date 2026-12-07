@@ -11,7 +11,7 @@
 
   var ui = WMS.ui;
   var COLSPAN = 9;
-  var state = { items: [], loaded: false, visibleLimit: 100 };
+  var state = { items: [], loaded: false, page: 1, pageSize: (ui.DEFAULT_PAGE_SIZE || 25) };
   var panel = null;
   var loadGen = 0;
   var activeStatusTab = 'PENDING_PUTAWAY';
@@ -163,6 +163,8 @@
             '</tbody>' +
           '</table>' +
         '</div>' +
+        '<div id="inbound-pagination" class="table-pagination" style="margin-top:10px;"></div>' +
+
       '</div>';
   }
 
@@ -311,18 +313,21 @@
     setStats();
     var tbody = panel && panel.querySelector('#inbound-body');
     if (!tbody) return;
+    var paginationEl = panel.querySelector('#inbound-pagination');
 
     if (!state.items.length) {
       tbody.innerHTML = ui.tableEmptyRow(COLSPAN, 'Antrean putaway kosong', 'Semua penerimaan sudah difinalisasi atau belum ada data QC masuk.');
       var emptyCount = panel.querySelector('#inbound-count');
       if (emptyCount) emptyCount.textContent = '0 transaksi';
+      ui.renderPagination(paginationEl, { total: 0, page: 1, pageSize: state.pageSize, totalPages: 1, start: 0, end: 0 }, { label: 'transaksi' });
       return;
     }
 
     var filteredRows = getFilteredData();
-    var visibleRows = filteredRows.slice(0, state.visibleLimit);
-    tbody.innerHTML = visibleRows.map(buildInboundRow).join('') +
-      ui.showMoreRow(COLSPAN, visibleRows.length, filteredRows.length, 'transaksi') +
+    var meta = ui.paginate(filteredRows, state.page, state.pageSize);
+    state.page = meta.page;
+    state.pageSize = meta.pageSize;
+    tbody.innerHTML = meta.items.map(buildInboundRow).join('') +
       '<tr class="table-state" data-empty-row hidden><td colspan="' + COLSPAN + '">' +
         ui.emptyState('Tidak ada hasil', 'Ubah kata kunci pencarian atau filter status.') +
       '</td></tr>';
@@ -330,6 +335,7 @@
     if (emptyRow) emptyRow.hidden = filteredRows.length > 0;
     var count = panel.querySelector('#inbound-count');
     if (count) count.textContent = filteredRows.length + ' transaksi';
+    ui.renderPagination(paginationEl, meta, { label: 'transaksi' });
   }
 
   function renderError(error) {
@@ -351,8 +357,8 @@
       if (gen !== loadGen) return;
       state.items = data && Array.isArray(data.items) ? data.items : [];
       state.loaded = true;
-      // Silent refresh mempertahankan jumlah baris yang sedang dibuka user.
-      if (!opts.silent) state.visibleLimit = ui.TABLE_PAGE_SIZE;
+      // Silent refresh mempertahankan halaman saat ini (di-clamp saat render).
+      if (!opts.silent) state.page = 1;
       refreshMonthOptions();
       renderRows();
     } catch (error) {
@@ -488,7 +494,7 @@
       var tab = event.target.closest ? event.target.closest('.status-tabs [data-status]') : null;
       if (!tab || !root.contains(tab)) return;
       activeStatusTab = String(tab.getAttribute('data-status') || '').trim().toUpperCase();
-      state.visibleLimit = ui.TABLE_PAGE_SIZE;
+      state.page = 1;
       root.querySelectorAll('.status-tabs [data-status]').forEach(function (candidate) {
         var selected = candidate === tab;
         candidate.classList.toggle('is-active', selected);
@@ -499,19 +505,19 @@
     var searchInput = root.querySelector('#inbound-search');
     if (searchInput) searchInput.addEventListener('input', ui.debounce(function () {
       searchQuery = searchInput.value || '';
-      state.visibleLimit = ui.TABLE_PAGE_SIZE;
+      state.page = 1;
       renderRows();
     }, 300));
     var qcFilter = root.querySelector('#inbound-qc-filter');
     if (qcFilter) qcFilter.addEventListener('change', function () {
       activeQcFilter = qcFilter.value || '';
-      state.visibleLimit = ui.TABLE_PAGE_SIZE;
+      state.page = 1;
       renderRows();
     });
     var monthFilter = root.querySelector('#inbound-month-filter');
     if (monthFilter) monthFilter.addEventListener('change', function () {
       activeMonth = String(monthFilter.value || '');
-      state.visibleLimit = ui.TABLE_PAGE_SIZE;
+      state.page = 1;
       load({ silent: true });
     });
     var refreshButton = root.querySelector('[data-action="refresh"]');
@@ -551,14 +557,13 @@
       }
     });
 
+    var inboundPagination = root.querySelector('#inbound-pagination');
+    ui.bindPagination(inboundPagination, {
+      onPageChange: function (page) { state.page = page; renderRows(); },
+      onPageSizeChange: function (size) { state.pageSize = size; state.page = 1; renderRows(); }
+    });
     var tbody = root.querySelector('#inbound-body');
     if (tbody) tbody.addEventListener('click', function (event) {
-      var moreButton = event.target.closest ? event.target.closest('[data-show-more]') : null;
-      if (moreButton) {
-        state.visibleLimit += ui.TABLE_PAGE_SIZE;
-        renderRows();
-        return;
-      }
       var button = event.target.closest ? event.target.closest('[data-putaway]') : null;
       if (!button) return;
       openPutaway(findItem(button.getAttribute('data-putaway')));

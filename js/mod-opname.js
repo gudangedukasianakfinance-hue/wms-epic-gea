@@ -30,6 +30,13 @@
     progress: null,
     loaded: false,
     locked: false
+,
+    sessionPage: 1,
+    sessionPageSize: (ui.DEFAULT_PAGE_SIZE || 25),
+    itemPage: 1,
+    itemPageSize: (ui.DEFAULT_PAGE_SIZE || 25),
+    postPage: 1,
+    postPageSize: (ui.DEFAULT_PAGE_SIZE || 25)
   };
   var panel = null;
 
@@ -91,6 +98,8 @@
             '<tbody id="opname-session-body">' + ui.tableLoadingRow(SESSION_COLSPAN, 4) + '</tbody>' +
           '</table>' +
         '</div>' +
+        '<div id="opname-session-pagination" class="table-pagination" style="margin-top:10px;"></div>' +
+
       '</div>' +
 
       '<div class="card opname-detail-card" id="opname-detail-card" hidden>' +
@@ -123,6 +132,7 @@
             '<tbody id="opname-item-body">' + ui.tableLoadingRow(ITEM_COLSPAN, 4) + '</tbody>' +
           '</table>' +
         '</div>' +
+        '<div id="opname-item-pagination" class="table-pagination" style="margin-top:10px;"></div>' +
       '</div>' +
 
       '<div class="card opname-detail-card" id="opname-post-card">' +
@@ -154,6 +164,8 @@
             '<tbody id="opname-post-body">' + ui.tableEmptyRow(POST_COLSPAN, 'Belum ada transaksi outbound setelah waktu hitung fisik SO.') + '</tbody>' +
           '</table>' +
         '</div>' +
+        '<div id="opname-post-pagination" class="table-pagination" style="margin-top:10px;"></div>' +
+
       '</div>';
   }
 
@@ -436,10 +448,19 @@
     var count = panel.querySelector('#opname-post-count');
     if (count) {
       count.textContent = shown.length + ' transaksi' +
-        (state.postCountFilter ? ' · ' + state.postCountFilter : '');
+        (state.postCountFilter ? ' - ' + state.postCountFilter : '');
     }
     var summary = panel.querySelector('#opname-post-summary');
-    if (summary) summary.textContent = shown.length ? 'Total qty keluar: ' + ui.formatNumber(totalQty) + ' unit' : '—';
+    if (summary) summary.textContent = shown.length ? 'Total qty keluar: ' + ui.formatNumber(totalQty) + ' unit' : '-';
+    var paginationEl = panel.querySelector('#opname-post-pagination');
+    ui.bindPagination(paginationEl, {
+      onPageChange: function (page) { state.postPage = page; renderPostCountLogs(); },
+      onPageSizeChange: function (size) { state.postPageSize = size; state.postPage = 1; renderPostCountLogs(); }
+    });
+    var meta = ui.paginate(shown, state.postPage, state.postPageSize);
+    state.postPage = meta.page;
+    state.postPageSize = meta.pageSize;
+    var pagedShown = meta.items;
 
     if (!shown.length) {
       body.innerHTML = ui.tableEmptyRow(
@@ -449,7 +470,7 @@
       return;
     }
 
-    body.innerHTML = shown.map(function (log) {
+    body.innerHTML = pagedShown.map(function (log) {
       var id = ui.esc(log.ID_Outbound || '—');
       var noDo = String(log.No_DO || '').trim();
       return '<tr>' +
@@ -476,9 +497,16 @@
     return '<span class="badge badge--warning"><span class="badge__dot"></span>Siap Approval</span>';
   }
 
+    ui.renderPagination(paginationEl, meta, { label: 'transaksi' });
+
   function renderSessions() {
     var tbody = panel && panel.querySelector('#opname-session-body');
     if (!tbody) return;
+    var paginationEl = panel.querySelector('#opname-session-pagination');
+    ui.bindPagination(paginationEl, {
+      onPageChange: function (page) { state.sessionPage = page; renderSessions(); },
+      onPageSizeChange: function (size) { state.sessionPageSize = size; state.sessionPage = 1; renderSessions(); }
+    });
 
     var count = panel.querySelector('#opname-session-count');
     if (count) count.textContent = state.sessions.length + ' sesi';
@@ -489,10 +517,14 @@
         'Belum ada perintah SO',
         'Terbitkan perintah baru atau jalankan Sync SO AppSheet untuk menarik hasil hitung tim lapangan.'
       );
+      ui.renderPagination(paginationEl, { total: 0, page: 1, pageSize: state.sessionPageSize, totalPages: 1, start: 0, end: 0 }, { label: 'sesi' });
       return;
     }
 
-    tbody.innerHTML = state.sessions.map(function (session) {
+    var meta = ui.paginate(state.sessions, state.sessionPage, state.sessionPageSize);
+    state.sessionPage = meta.page;
+    state.sessionPageSize = meta.pageSize;
+    tbody.innerHTML = meta.items.map(function (session) {
       var active = session.key === state.selectedSession;
 
       return '<tr class="opname-session-row' + (active ? ' is-active' : '') + '" data-session="' + ui.esc(session.key) + '" tabindex="0" role="button" aria-label="Buka daftar item ' + ui.esc(ui.formatDate(session.tanggalSo)) + '">' +
@@ -515,6 +547,7 @@
         '</td>' +
       '</tr>';
     }).join('');
+    ui.renderPagination(paginationEl, meta, { label: 'sesi' });
   }
 
   function renderDetail() {
@@ -550,6 +583,11 @@
     if (count) count.textContent = items.length + ' item';
 
     var tbody = panel.querySelector('#opname-item-body');
+    var paginationEl = panel.querySelector('#opname-item-pagination');
+    ui.bindPagination(paginationEl, {
+      onPageChange: function (page) { state.itemPage = page; renderDetail(); },
+      onPageSizeChange: function (size) { state.itemPageSize = size; state.itemPage = 1; renderDetail(); }
+    });
     if (!tbody) return;
 
     if (!items.length) {
@@ -558,10 +596,14 @@
         'Tidak ada item pada filter ini',
         'Ubah filter status untuk melihat item lainnya pada sesi ini.'
       );
+      ui.renderPagination(paginationEl, { total: 0, page: 1, pageSize: state.itemPageSize, totalPages: 1, start: 0, end: 0 }, { label: 'item' });
       return;
     }
 
-    tbody.innerHTML = items.map(function (item) {
+    var meta = ui.paginate(items, state.itemPage, state.itemPageSize);
+    state.itemPage = meta.page;
+    state.itemPageSize = meta.pageSize;
+    tbody.innerHTML = meta.items.map(function (item) {
       var pending = isPending(item);
       var diff = ui.num(item.Selisih);
       var idSo = ui.esc(item.ID_SO || '—');
@@ -588,6 +630,7 @@
         '</td>' +
       '</tr>';
     }).join('');
+    ui.renderPagination(paginationEl, meta, { label: 'item' });
   }
 
   function renderError(error) {
@@ -893,6 +936,7 @@
   function openSession(key) {
     state.selectedSession = key;
     state.itemFilter = '';
+    state.itemPage = 1;
 
     var filter = panel && panel.querySelector('#opname-item-filter');
     if (filter) filter.value = '';
@@ -909,6 +953,7 @@
   function closeSession() {
     state.selectedSession = null;
     state.itemFilter = '';
+    state.itemPage = 1;
 
     var filter = panel && panel.querySelector('#opname-item-filter');
     if (filter) filter.value = '';

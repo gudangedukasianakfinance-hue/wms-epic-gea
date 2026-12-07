@@ -17,7 +17,8 @@
     sub: 'stock',
     stockItems: [],
     stockLoaded: false,
-    stockVisibleLimit: ui.TABLE_PAGE_SIZE,
+    stockPage: 1,
+    stockPageSize: (ui.DEFAULT_PAGE_SIZE || 25),
     kartuItems: [],
     kartuLoaded: false,
     kartuVisibleLimit: 100,
@@ -123,7 +124,9 @@
               '</tr></thead>' +
               '<tbody id="stock-body">' + ui.tableLoadingRow(STOCK_COLSPAN, 5) + '</tbody>' +
             '</table>' +
-          '</div>' +
+        '</div>' +
+          '<div id="stock-pagination" class="table-pagination" style="margin-top:10px;"></div>' +
+
         '</div>' +
       '</section>' +
 
@@ -325,12 +328,14 @@
   function renderStock() {
     var tbody = panel && panel.querySelector('#stock-body');
     if (!tbody) return;
+    var paginationEl = panel.querySelector('#stock-pagination');
 
     var count = panel.querySelector('#stock-count');
 
     if (!state.stockItems.length) {
       tbody.innerHTML = ui.tableEmptyRow(STOCK_COLSPAN, 'Belum ada posisi stok', 'Stok akan muncul setelah putaway inbound pertama diposting.');
       if (count) count.textContent = '0 SKU';
+      ui.renderPagination(paginationEl, { total: 0, page: 1, pageSize: state.stockPageSize, totalPages: 1, start: 0, end: 0 }, { label: 'SKU' });
       return;
     }
 
@@ -340,7 +345,10 @@
       if (statusFilter && stockStatus(item) !== statusFilter) return false;
       return matchesCriteria(stockSearchText(item), criteria);
     });
-    var visible = filtered.slice(0, state.stockVisibleLimit);
+    var meta = ui.paginate(filtered, state.stockPage, state.stockPageSize);
+    state.stockPage = meta.page;
+    state.stockPageSize = meta.pageSize;
+    var visible = meta.items;
 
     tbody.innerHTML = visible.map(function (item) {
       var status = stockStatus(item);
@@ -369,7 +377,6 @@
         '<td class="num nowrap muted">' + ui.esc(ui.formatDateTime(item.Last_Update)) + '</td>' +
       '</tr>';
     }).join('') +
-      ui.showMoreRow(STOCK_COLSPAN, visible.length, filtered.length, 'SKU') +
       '<tr class="table-state" data-empty-row hidden><td colspan="' + STOCK_COLSPAN + '">' +
         ui.emptyState('Tidak ada hasil', 'Ubah kata kunci pencarian atau filter status.') +
       '</td></tr>';
@@ -377,6 +384,7 @@
     var emptyRow = tbody.querySelector('[data-empty-row]');
     if (emptyRow) emptyRow.hidden = filtered.length > 0;
     if (count) count.textContent = filtered.length + ' SKU';
+    ui.renderPagination(paginationEl, meta, { label: 'SKU' });
   }
 
   function renderStockError(error) {
@@ -398,8 +406,8 @@
       if (gen !== stockLoadGen) return;
       state.stockItems = stockSort(data && Array.isArray(data.items) ? data.items : []);
       state.stockLoaded = true;
-      // Silent refresh mempertahankan jumlah baris yang sedang dibuka user.
-      if (!opts.silent) state.stockVisibleLimit = ui.TABLE_PAGE_SIZE;
+      // Silent refresh mempertahankan halaman saat ini (di-clamp saat render).
+      if (!opts.silent) state.stockPage = 1;
       setStockStats();
       renderStock();
       updateTransferHint();
@@ -516,37 +524,12 @@
     var wrap = panel && panel.querySelector('#kartu-pagination');
     if (!wrap) return;
     if (!totalFiltered) {
-      wrap.innerHTML = '';
+      ui.renderPagination(wrap, { total: 0, page: 1, pageSize: pageSize, totalPages: 1, start: 0, end: 0 }, { label: 'mutasi' });
       return;
     }
     var startItem = ((page - 1) * pageSize) + 1;
     var endItem = Math.min(page * pageSize, totalFiltered);
-    var maxButtons = 5;
-    var startPage = Math.max(1, page - Math.floor(maxButtons / 2));
-    var endPage = Math.min(totalPages, startPage + maxButtons - 1);
-    startPage = Math.max(1, endPage - maxButtons + 1);
-
-    var pageButtons = '';
-    for (var p = startPage; p <= endPage; p++) {
-      pageButtons += '<button type="button" class="btn btn--ghost btn--sm ' + (p === page ? 'is-active' : '') + '" data-kartu-page="' + p + '"' + (p === page ? ' aria-current="page"' : '') + '>' + p + '</button>';
-    }
-
-    var sizeOptions = [15, 25, 50, 100].map(function (size) {
-      return '<option value="' + size + '"' + (Number(pageSize) === size ? ' selected' : '') + '>' + size + ' / halaman</option>';
-    }).join('');
-
-    wrap.innerHTML =
-      '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;">' +
-        '<div class="muted" style="font-size:12px;">Menampilkan ' + startItem + '-' + endItem + ' dari ' + totalFiltered + ' mutasi (Halaman ' + page + ' dari ' + totalPages + ')</div>' +
-        '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">' +
-          '<button type="button" class="btn btn--ghost btn--sm" data-kartu-page="1"' + (page <= 1 ? ' disabled' : '') + '>&laquo; Awal</button>' +
-          '<button type="button" class="btn btn--ghost btn--sm" data-kartu-page="' + (page - 1) + '"' + (page <= 1 ? ' disabled' : '') + '>&lsaquo; Sebelumnya</button>' +
-          pageButtons +
-          '<button type="button" class="btn btn--ghost btn--sm" data-kartu-page="' + (page + 1) + '"' + (page >= totalPages ? ' disabled' : '') + '>Berikutnya &rsaquo;</button>' +
-          '<button type="button" class="btn btn--ghost btn--sm" data-kartu-page="' + totalPages + '"' + (page >= totalPages ? ' disabled' : '') + '>Akhir &raquo;</button>' +
-          '<select id="kartu-page-size" class="select select--sm" aria-label="Jumlah baris per halaman kartu stok" style="width:auto;min-width:120px;">' + sizeOptions + '</select>' +
-        '</div>' +
-      '</div>';
+    ui.renderPagination(wrap, { total: totalFiltered, page: page, pageSize: pageSize, totalPages: totalPages, start: startItem, end: endItem }, { label: 'mutasi' });
   }
 
   function renderKartu() {
@@ -1069,9 +1052,9 @@
       countLabel: 'SKU',
       filters: [{ selector: '#stock-filter', attr: 'data-status' }],
       onFilter: function (criteria) {
-        // Filter dari seluruh array, lalu render ulang dengan cap 100 baris.
+        // Filter dari seluruh array, lalu render ulang dengan paginasi.
         state.stockCriteria = criteria;
-        state.stockVisibleLimit = ui.TABLE_PAGE_SIZE;
+        state.stockPage = 1;
         renderStock();
       }
     });
@@ -1094,15 +1077,14 @@
       });
     });
 
+    var stockPagination = root.querySelector('#stock-pagination');
+    ui.bindPagination(stockPagination, {
+      onPageChange: function (page) { state.stockPage = page; renderStock(); },
+      onPageSizeChange: function (size) { state.stockPageSize = size; state.stockPage = 1; renderStock(); }
+    });
     var stockBody = root.querySelector('#stock-body');
     if (stockBody) {
       stockBody.addEventListener('click', function (event) {
-        var moreButton = event.target.closest ? event.target.closest('[data-show-more]') : null;
-        if (moreButton) {
-          state.stockVisibleLimit += ui.TABLE_PAGE_SIZE;
-          renderStock();
-          return;
-        }
         var trigger = event.target.closest ? event.target.closest('[data-kartu-sku]') : null;
         if (!trigger) return;
         openKartuForSku(trigger.getAttribute('data-kartu-sku'));
@@ -1110,21 +1092,10 @@
     }
 
     var kartuPagination = root.querySelector('#kartu-pagination');
-    if (kartuPagination) {
-      kartuPagination.addEventListener('click', function (event) {
-        var pageButton = event.target.closest ? event.target.closest('[data-kartu-page]') : null;
-        if (!pageButton || pageButton.disabled) return;
-        state.kartuPage = Math.max(1, parseInt(pageButton.getAttribute('data-kartu-page'), 10) || 1);
-        renderKartu();
-      });
-      kartuPagination.addEventListener('change', function (event) {
-        var sizeSelect = event.target.closest ? event.target.closest('#kartu-page-size') : null;
-        if (!sizeSelect) return;
-        state.kartuPageSize = Math.max(1, parseInt(sizeSelect.value, 10) || 25);
-        state.kartuPage = 1;
-        renderKartu();
-      });
-    }
+    ui.bindPagination(kartuPagination, {
+      onPageChange: function (page) { state.kartuPage = page; renderKartu(); },
+      onPageSizeChange: function (size) { state.kartuPageSize = size; state.kartuPage = 1; renderKartu(); }
+    });
 
     var refreshButton = root.querySelector('[data-action="refresh"]');
     if (refreshButton) refreshButton.addEventListener('click', refreshCurrent);

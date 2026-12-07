@@ -314,6 +314,8 @@
             '<tbody id="procurement-body">' + ui.tableLoadingRow(COLSPAN, 4) + '</tbody>' +
           '</table>' +
         '</div>' +
+        '<div id="procurement-pagination" class="table-pagination" style="margin-top:10px;"></div>' +
+
       '</div>';
   }
 
@@ -409,7 +411,11 @@
       return (!query || search.indexOf(query) !== -1) && (!statusFilter || docStatus(doc) === statusFilter);
     });
 
-    var visible = filtered.slice(0, state.visibleLimit);
+    var paginationEl = panel.querySelector('#procurement-pagination');
+    var meta = ui.paginate(filtered, state.page, state.pageSize);
+    state.page = meta.page;
+    state.pageSize = meta.pageSize;
+    var visible = meta.items;
     tbody.innerHTML = visible.map(function (doc) {
       var status = docStatus(doc);
       var search = [
@@ -428,13 +434,13 @@
         '<td class="actions-cell">' + rowActions(doc) + '</td>' +
       '</tr>';
     }).join('') +
-      ui.showMoreRow(COLSPAN, visible.length, filtered.length, 'dokumen') +
       '<tr class="table-state" data-empty-row hidden><td colspan="' + COLSPAN + '">' +
         ui.emptyState('Tidak ada hasil', 'Ubah kata kunci pencarian atau filter status pengajuan.') +
       '</td></tr>';
 
     var count = panel.querySelector('#procurement-count');
     if (count) count.textContent = filtered.length + ' dokumen';
+    ui.renderPagination(paginationEl, meta, { label: 'dokumen' });
   }
 
   function renderError(error) {
@@ -456,7 +462,7 @@
       if (gen !== loadGen) return;
       state.items = data && Array.isArray(data.items) ? data.items : [];
       state.loaded = true;
-      if (!opts.silent) state.visibleLimit = ui.TABLE_PAGE_SIZE;
+      if (!opts.silent) state.page = 1;
       refreshMonthOptions();
       renderRows();
     } catch (error) {
@@ -1458,7 +1464,7 @@
       countLabel: 'dokumen',
       filters: [{ selector: '#procurement-filter', attr: 'data-status' }],
       onFilter: function () {
-        state.visibleLimit = ui.TABLE_PAGE_SIZE;
+        state.page = 1;
         renderRows();
       }
     });
@@ -1466,7 +1472,7 @@
     var monthFilter = root.querySelector('#procurement-month-filter');
     if (monthFilter) monthFilter.addEventListener('change', function () {
       activeMonth = String(monthFilter.value || '');
-      state.visibleLimit = ui.TABLE_PAGE_SIZE;
+      state.page = 1;
       load({ silent: true });
     });
 
@@ -1478,14 +1484,13 @@
     var createButton = root.querySelector('[data-action="create"]');
     if (createButton) createButton.addEventListener('click', openCreate);
 
+    var procurementPagination = root.querySelector('#procurement-pagination');
+    ui.bindPagination(procurementPagination, {
+      onPageChange: function (page) { state.page = page; renderRows(); },
+      onPageSizeChange: function (size) { state.pageSize = size; state.page = 1; renderRows(); }
+    });
     var tbody = root.querySelector('#procurement-body');
     if (tbody) tbody.addEventListener('click', function (event) {
-      var moreButton = event.target.closest ? event.target.closest('[data-show-more]') : null;
-      if (moreButton) {
-        state.visibleLimit += ui.TABLE_PAGE_SIZE;
-        renderRows();
-        return;
-      }
       onRowAction(event);
     });
 

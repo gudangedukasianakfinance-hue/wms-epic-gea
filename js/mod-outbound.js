@@ -10,7 +10,7 @@
 
   var ui = WMS.ui;
   var COLSPAN = 8;
-  var state = { items: [], groups: [], expanded: {}, loaded: false, visibleLimit: 100 };
+  var state = { items: [], groups: [], expanded: {}, loaded: false, page: 1, pageSize: (ui.DEFAULT_PAGE_SIZE || 25) };
   var panel = null;
   var loadGen = 0;
   var activeStatusTab = 'PICKED';
@@ -159,6 +159,8 @@
             '<tbody id="outbound-body">' + ui.tableLoadingRow(COLSPAN, 5) + '</tbody>' +
           '</table>' +
         '</div>' +
+        '<div id="outbound-pagination" class="table-pagination" style="margin-top:10px;"></div>' +
+
       '</div>';
   }
 
@@ -703,7 +705,11 @@
     }
 
     var filteredGroups = getFilteredData(monthGroups);
-    var visibleGroups = filteredGroups.slice(0, state.visibleLimit);
+    var paginationEl = panel.querySelector('#outbound-pagination');
+    var meta = ui.paginate(filteredGroups, state.page, state.pageSize);
+    state.page = meta.page;
+    state.pageSize = meta.pageSize;
+    var visibleGroups = meta.items;
     tbody.innerHTML = visibleGroups.map(function (group) {
       var statuses = Object.keys(group.statuses), otds = Object.keys(group.otd);
       var status = group.statuses.PICKED ? 'PICKED' : group.statuses.DISPATCHED ? 'DISPATCHED' : group.statuses.DELIVERED ? 'DELIVERED' : (statuses[0] || '');
@@ -728,7 +734,6 @@
         '<td class="num">'+ui.formatNumber(group.qty)+'</td><td>'+scheduleCell(group)+'</td><td>'+(otd?ui.badge(otd):'<span class="muted">�</span>')+'</td><td>'+ui.badge(status)+'</td><td class="actions-cell"><div class="table-actions">'+ui.pdfLink(Object.keys(group.links)[0])+action+'</div></td></tr>'+
         '<tr class="outbound-detail-row" data-detail-for="'+ui.esc(group.key)+'" '+(expanded?'':'hidden')+'><td colspan="'+COLSPAN+'"><div class="outbound-detail-meta">'+leadTimeTag(customer)+'<span class="muted">Tgl Kirim: '+ui.esc(ui.formatDate(Object.keys(group.dispatches)[0] || ''))+'</span><span class="muted">Target Tiba: '+ui.esc(ui.formatDate(target))+'</span><span class="muted">Tiba: '+ui.esc(ui.formatDate(actual))+'</span></div><div class="outbound-detail-wrap"><table class="data-table data-table--compact"><thead><tr><th>ID Outbound</th><th>Kode SKU</th><th>Nama Barang</th><th class="num">Qty</th><th>Tgl Kirim</th><th>Target Tiba</th></tr></thead><tbody>'+detailRows+'</tbody></table></div></td></tr>';
     }).join('') +
-      ui.showMoreRow(COLSPAN, visibleGroups.length, filteredGroups.length, 'order') +
       '<tr class="table-state" data-empty-row hidden><td colspan="' + COLSPAN + '">' +
         ui.emptyState('Tidak ada hasil', 'Ubah kata kunci pencarian atau filter status.') +
       '</td></tr>';
@@ -736,6 +741,7 @@
     if (emptyRow) emptyRow.hidden = filteredGroups.length > 0;
     var count = panel.querySelector('#outbound-count');
     if (count) count.textContent = filteredGroups.length + ' order';
+    ui.renderPagination(paginationEl, meta, { label: 'order' });
   }
 
   function renderError(error) {
@@ -762,8 +768,8 @@
       state.items = data && Array.isArray(data.items) ? data.items : [];
       outboundSummary = data && data.summary ? data.summary : null;
       state.loaded = true;
-      // Silent refresh mempertahankan jumlah baris yang sedang dibuka user.
-      if (!opts.silent) state.visibleLimit = ui.TABLE_PAGE_SIZE;
+      // Silent refresh mempertahankan halaman saat ini (di-clamp saat render).
+      if (!opts.silent) state.page = 1;
       refreshMonthOptions();
       renderRows();
     } catch (error) {
@@ -1286,7 +1292,7 @@
       var tab = event.target.closest ? event.target.closest('.status-tabs [data-status]') : null;
       if (!tab || !root.contains(tab)) return;
       activeStatusTab = String(tab.getAttribute('data-status') || '').trim().toUpperCase();
-      state.visibleLimit = ui.TABLE_PAGE_SIZE;
+      state.page = 1;
       root.querySelectorAll('.status-tabs [data-status]').forEach(function (candidate) {
         var selected = candidate === tab;
         candidate.classList.toggle('is-active', selected);
@@ -1297,19 +1303,19 @@
     var searchInput = root.querySelector('#outbound-search');
     if (searchInput) searchInput.addEventListener('input', ui.debounce(function () {
       searchQuery = searchInput.value || '';
-      state.visibleLimit = ui.TABLE_PAGE_SIZE;
+      state.page = 1;
       renderRows();
     }, 300));
     var otdFilter = root.querySelector('#outbound-otd-filter');
     if (otdFilter) otdFilter.addEventListener('change', function () {
       activeOtdFilter = otdFilter.value || '';
-      state.visibleLimit = ui.TABLE_PAGE_SIZE;
+      state.page = 1;
       renderRows();
     });
     var monthFilter = root.querySelector('#outbound-month-filter');
     if (monthFilter) monthFilter.addEventListener('change', function () {
       activeMonth = String(monthFilter.value || '');
-      state.visibleLimit = ui.TABLE_PAGE_SIZE;
+      state.page = 1;
       load({ silent: true });
     });
     var refreshButton = root.querySelector('[data-action="refresh"]');
@@ -1354,14 +1360,14 @@
       }
     });
 
+    var outboundPagination = root.querySelector('#outbound-pagination');
+    ui.bindPagination(outboundPagination, {
+      onPageChange: function (page) { state.page = page; renderRows(); },
+      onPageSizeChange: function (size) { state.pageSize = size; state.page = 1; renderRows(); }
+    });
+
     var tbody = root.querySelector('#outbound-body');
     tbody.addEventListener('click', function (event) {
-      var moreButton = event.target.closest ? event.target.closest('[data-show-more]') : null;
-      if (moreButton) {
-        state.visibleLimit += ui.TABLE_PAGE_SIZE;
-        renderRows();
-        return;
-      }
       var toggle = event.target.closest ? event.target.closest('[data-toggle-group]') : null;
       if (toggle) {
         var groupKey = toggle.getAttribute('data-toggle-group');

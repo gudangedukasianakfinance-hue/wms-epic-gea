@@ -528,6 +528,8 @@
    * agar browser tidak membuat ratusan/ribuan elemen <tr> sekaligus.
    */
   ui.TABLE_PAGE_SIZE = 100;
+  ui.DEFAULT_PAGE_SIZE = 25;
+  ui.PAGE_SIZE_OPTIONS = [15, 25, 50, 100];
 
   /**
    * Menunda eksekusi fungsi sampai input berhenti selama `wait` milidetik.
@@ -564,6 +566,112 @@
    * @param {string} label Label satuan (mis. "order", "transaksi").
    * @return {string} HTML baris tabel atau string kosong bila semua sudah tampil.
    */
+  /**
+   * Memotong array data untuk paginasi halaman bernomor.
+   * @param {Array} items Data sumber (setelah filter).
+   * @param {number} page Halaman saat ini (1-based).
+   * @param {number} pageSize Jumlah baris per halaman.
+   * @return {{items:Array,total:number,page:number,pageSize:number,totalPages:number,start:number,end:number}}
+   */
+  ui.paginate = function (items, page, pageSize) {
+    var list = Array.isArray(items) ? items : [];
+    var total = list.length;
+    var size = Number(pageSize) || ui.DEFAULT_PAGE_SIZE;
+    if (ui.PAGE_SIZE_OPTIONS.indexOf(size) === -1 && size !== ui.DEFAULT_PAGE_SIZE) {
+      // izinkan nilai custom positif, tapi fallback bila tidak valid
+      if (!(size > 0)) size = ui.DEFAULT_PAGE_SIZE;
+    }
+    if (!(size > 0)) size = ui.DEFAULT_PAGE_SIZE;
+    var totalPages = Math.max(1, Math.ceil(total / size));
+    var currentPage = Math.min(Math.max(1, Number(page) || 1), totalPages);
+    var startIndex = (currentPage - 1) * size;
+    var endIndex = Math.min(startIndex + size, total);
+    return {
+      items: list.slice(startIndex, endIndex),
+      total: total,
+      page: currentPage,
+      pageSize: size,
+      totalPages: totalPages,
+      start: total === 0 ? 0 : startIndex + 1,
+      end: endIndex
+    };
+  };
+
+  /**
+   * Render kontrol paginasi bernomor ke dalam container.
+   * @param {HTMLElement|null} container Elemen container paginasi.
+   * @param {Object} meta Hasil ui.paginate() atau meta serupa.
+   * @param {Object} [options] Opsi { label }.
+   */
+  ui.renderPagination = function (container, meta, options) {
+    if (!container) return;
+    var m = meta || {};
+    var total = Math.max(0, Number(m.total) || 0);
+    if (!total) {
+      container.innerHTML = '';
+      container.hidden = true;
+      return;
+    }
+    container.hidden = false;
+    var page = Math.max(1, Number(m.page) || 1);
+    var totalPages = Math.max(1, Number(m.totalPages) || 1);
+    var pageSize = Math.max(1, Number(m.pageSize) || ui.DEFAULT_PAGE_SIZE);
+    var start = Math.max(0, Number(m.start) || 0);
+    var end = Math.max(0, Number(m.end) || 0);
+    var label = (options && options.label) ? String(options.label) : 'data';
+    var maxButtons = 5;
+    var startPage = Math.max(1, page - Math.floor(maxButtons / 2));
+    var endPage = Math.min(totalPages, startPage + maxButtons - 1);
+    startPage = Math.max(1, endPage - maxButtons + 1);
+
+    var pageButtons = '';
+    for (var p = startPage; p <= endPage; p++) {
+      pageButtons += '<button type="button" class="btn btn--ghost btn--sm ' + (p === page ? 'is-active' : '') + '" data-page="' + p + '"' + (p === page ? ' aria-current="page"' : '') + '>' + p + '</button>';
+    }
+
+    var sizeOptions = ui.PAGE_SIZE_OPTIONS.map(function (size) {
+      return '<option value="' + size + '"' + (Number(pageSize) === size ? ' selected' : '') + '>' + size + ' / halaman</option>';
+    }).join('');
+
+    container.innerHTML =
+      '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;">' +
+        '<div class="muted" style="font-size:12px;">Menampilkan ' + start + '-' + end + ' dari ' + total + ' ' + esc(label) + ' (Halaman ' + page + ' dari ' + totalPages + ')</div>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">' +
+          '<button type="button" class="btn btn--ghost btn--sm" data-page="1"' + (page <= 1 ? ' disabled' : '') + '>&laquo; Awal</button>' +
+          '<button type="button" class="btn btn--ghost btn--sm" data-page="' + (page - 1) + '"' + (page <= 1 ? ' disabled' : '') + '>&lsaquo; Sebelumnya</button>' +
+          pageButtons +
+          '<button type="button" class="btn btn--ghost btn--sm" data-page="' + (page + 1) + '"' + (page >= totalPages ? ' disabled' : '') + '>Berikutnya &rsaquo;</button>' +
+          '<button type="button" class="btn btn--ghost btn--sm" data-page="' + totalPages + '"' + (page >= totalPages ? ' disabled' : '') + '>Akhir &raquo;</button>' +
+          '<select class="select select--sm" data-page-size aria-label="Jumlah baris per halaman" style="width:auto;min-width:120px;">' + sizeOptions + '</select>' +
+        '</div>' +
+      '</div>';
+  };
+
+  /**
+   * Bind event delegation paginasi (aman dipanggil sekali per container).
+   * @param {HTMLElement|null} container
+   * @param {{onPageChange?:Function,onPageSizeChange?:Function}} callbacks
+   */
+  ui.bindPagination = function (container, callbacks) {
+    if (!container || container.__wmsPaginationBound) return;
+    container.__wmsPaginationBound = true;
+    var cb = callbacks || {};
+    container.addEventListener('click', function (event) {
+      var btn = event.target.closest ? event.target.closest('[data-page]') : null;
+      if (!btn || btn.disabled || !container.contains(btn)) return;
+      var page = parseInt(btn.getAttribute('data-page'), 10);
+      if (!(page > 0)) return;
+      if (typeof cb.onPageChange === 'function') cb.onPageChange(page);
+    });
+    container.addEventListener('change', function (event) {
+      var sel = event.target.closest ? event.target.closest('[data-page-size]') : null;
+      if (!sel || !container.contains(sel)) return;
+      var size = parseInt(sel.value, 10);
+      if (!(size > 0)) return;
+      if (typeof cb.onPageSizeChange === 'function') cb.onPageSizeChange(size);
+    });
+  };
+
   ui.showMoreRow = function (colspan, shown, total, label) {
     var visible = Math.max(0, Number(shown) || 0);
     var all = Math.max(0, Number(total) || 0);
