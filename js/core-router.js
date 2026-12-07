@@ -904,6 +904,22 @@
     var previousFocus = document.activeElement;
     var isClosed = false;
 
+    function resolveBackdropClose() {
+      var explicit = (opts.closeOnBackdrop !== undefined) ? opts.closeOnBackdrop : opts.backdropClose;
+      if (explicit === false) return false;
+      if (explicit === true) return true;
+      // Heuristik aman: modal yang berisi form/input tidak ditutup saat klik luar/Escape.
+      var markup = String(opts.body || '') + '\n' + String(opts.footer || '');
+      if (/\bdata-prevent-backdrop-close\b/i.test(markup)) return false;
+      if (/<\s*(form|input|textarea|select)\b/i.test(markup)) return false;
+      // Fallback cek DOM (untuk body yang sudah berupa elemen/markup dinamis).
+      if (backdrop.querySelector('form, input, textarea, select, [data-prevent-backdrop-close]')) return false;
+      return true;
+    }
+
+    var allowBackdropClose = resolveBackdropClose();
+    backdrop.dataset.backdropClose = allowBackdropClose ? 'true' : 'false';
+
     function close(result) {
       if (isClosed) return;
       isClosed = true;
@@ -920,7 +936,25 @@
     }
 
     backdrop.addEventListener('click', function (event) {
-      if (event.target === backdrop && opts.backdropClose !== false) close('backdrop');
+      if (event.target !== backdrop) return;
+      if (allowBackdropClose) {
+        close('backdrop');
+        return;
+      }
+      // UX halus: jangan tutup form / jangan hapus isian; kembalikan fokus ke modal.
+      var dialog = backdrop.querySelector('.modal');
+      if (dialog) {
+        dialog.classList.remove('is-shake');
+        // paksa reflow agar animasi (jika ada CSS) bisa dipicu ulang
+        void dialog.offsetWidth;
+        dialog.classList.add('is-shake');
+      }
+      var focusTarget = backdrop.querySelector(
+        '.modal__body input:not([type="hidden"]):not([disabled]), .modal__body select:not([disabled]), .modal__body textarea:not([disabled]), [data-autofocus], .modal__footer .btn--primary, .modal__close'
+      );
+      if (focusTarget && typeof focusTarget.focus === 'function') {
+        try { focusTarget.focus(); } catch (error) { /* abaikan */ }
+      }
     });
 
     backdrop.querySelectorAll('[data-modal-close]').forEach(function (button) {
@@ -1423,6 +1457,8 @@
       var openModals = Array.prototype.slice.call(document.querySelectorAll('#modal-root .modal-backdrop.is-open'));
       if (openModals.length) {
         var last = openModals[openModals.length - 1];
+        // Modal form/input (backdropClose false) tidak ditutup pakai Escape agar isian tidak hilang.
+        if (last && last.dataset && last.dataset.backdropClose === 'false') return;
         var closeBtn = last.querySelector('[data-modal-close]');
         if (closeBtn) {
           closeBtn.click();

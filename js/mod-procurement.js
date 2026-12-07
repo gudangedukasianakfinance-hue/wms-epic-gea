@@ -574,6 +574,7 @@
       title: doc.perihal || 'Detail Pengajuan',
       subtitle: doc.noSurat || '',
       size: 'lg',
+      closeOnBackdrop: true,
       body: body,
       footer: footer,
       onMount: function (modal) {
@@ -753,6 +754,7 @@
       title: 'Buat Pengajuan Pemesanan',
       subtitle: 'Nomor dokumen dibuat otomatis per tahun sesuai entitas gudang.',
       size: 'xl',
+      closeOnBackdrop: false,
       body: body,
       footer:
         '<button type="button" class="btn btn--ghost" data-modal-close>Batal</button>' +

@@ -396,6 +396,7 @@
       title: 'Master Lead Time Pengiriman Outlet',
       subtitle: 'Atur lead time per outlet, tambah outlet baru, dan selaraskan target OTD.',
       size: 'xl',
+      closeOnBackdrop: false,
       body: body,
       footer:
         '<button type="button" class="btn btn--ghost" data-action="reload-outlets">Muat Ulang Data</button>' +
