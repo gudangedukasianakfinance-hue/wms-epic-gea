@@ -42,14 +42,38 @@ const INBOUND_LOKASI_COLUMN = 12;
  */
 const INBOUND_PENDING_STATUSES = ['PENDING_PUTAWAY', 'PENDING'];
 
-/** Jumlah karantina valid dari seluruh log inbound untuk satu SKU. */
+/**
+ * Qty yang masih "ditahan" sebagai Stok_Karantina untuk satu baris Inbound_Log.
+ *
+ * Aturan:
+ * - Status belum putaway (RECEIVED / PENDING_PUTAWAY / PENDING): qty yang akan
+ *   dipindahkan saat putaway dihitung sebagai karantina/hold agar bisa dipakai
+ *   outbound (dengan prioritas potong Stok_Aktif dulu).
+ * - Status PUTAWAY_COMPLETED / selesai: qty putaway sudah pindah ke Stok_Aktif,
+ *   sehingga hold pending = 0. Sisa Qty_Karantina (damage) tetap dihitung agar
+ *   stok karantina kerusakan tidak hilang.
+ */
+function resolveInboundPendingQuarantineQty_(record) {
+  const source = record || {};
+  const status = normalizeText_(source.Status_Inbound).toUpperCase();
+  const damageQty = Math.max(0, toNumber_(source.Qty_Karantina));
+
+  if (INBOUND_PENDING_STATUSES.indexOf(status) === -1 && status !== 'RECEIVED') {
+    // Sudah putaway/selesai: hanya karantina kerusakan yang tersisa.
+    return COMPLETED_INBOUND_STATUSES.indexOf(status) !== -1 ? damageQty : 0;
+  }
+
+  // Belum putaway: hold qty pending-putaway. Qty_Karantina damage tetap ikut
+  // (resolveInboundPutawayQty_ sudah mengecualikannya dari qty aktif).
+  return Math.max(0, resolveInboundPutawayQty_(source)) + damageQty;
+}
+
+/** Jumlah karantina/hold valid dari seluruh log inbound untuk satu SKU. */
 function sumInboundQuarantineBySku_(inboundRecords, kodeSku) {
   const skuKey = normalizeText_(kodeSku).toUpperCase();
   return (inboundRecords.rows || []).reduce(function (sum, row) {
     if (normalizeText_(row.record.Kode_SKU).toUpperCase() !== skuKey) return sum;
-    const status = normalizeText_(row.record.Status_Inbound).toUpperCase();
-    if (COMPLETED_INBOUND_STATUSES.indexOf(status) === -1) return sum;
-    return sum + Math.max(0, toNumber_(row.record.Qty_Karantina));
+    return sum + resolveInboundPendingQuarantineQty_(row.record);
   }, 0);
 }
 
@@ -58,9 +82,7 @@ function sumInboundQuarantineExcludingId_(inboundRecords, kodeSku, idInbound) {
   const idKey = normalizeText_(idInbound).toUpperCase();
   return (inboundRecords.rows || []).reduce(function (sum, row) {
     if (normalizeText_(row.record.Kode_SKU).toUpperCase() !== skuKey || normalizeText_(row.record.ID_Inbound).toUpperCase() === idKey) return sum;
-    const status = normalizeText_(row.record.Status_Inbound).toUpperCase();
-    if (COMPLETED_INBOUND_STATUSES.indexOf(status) === -1) return sum;
-    return sum + Math.max(0, toNumber_(row.record.Qty_Karantina));
+    return sum + resolveInboundPendingQuarantineQty_(row.record);
   }, 0);
 }
 

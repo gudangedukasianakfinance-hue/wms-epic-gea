@@ -719,3 +719,99 @@ test('dashboard-so menghapus sesi kedaluwarsa dan mengalihkan ke halaman operasi
   assert.equal(removedKey, 'wms.session.v1');
   assert.equal(redirected, 'cv-epic.html');
 });
+
+test('Outbound memakai total Stok_Aktif + Stok_Karantina (RECEIVED/PENDING_PUTAWAY) dan memotong aktif dulu', function () {
+  const harness = buildHarness({ files: ['OutboundService.gs', 'InventoryService.gs', 'InboundService.gs'] });
+  const spreadsheet = harness.spreadsheet('EPIC');
+  addSheet(spreadsheet, 'Stok_Gudang', [
+    STOCK_HEADERS,
+    ['EPIC', 'SKU-A', 'Barang A', 'RAK-A', '5', '0', '2026-12-01 08:00:00']
+  ]);
+  addSheet(spreadsheet, 'Inbound_Log', [
+    INBOUND_HEADERS,
+    ['IN-RCV-1', '2026-12-01', 'PO-1', 'Supplier A', 'SKU-A', 'Barang A', '10', '10', '0', 'RECEIVED', '', 'RAK-A']
+  ]);
+  addSheet(spreadsheet, 'Kartu_Stok', [KARTU_HEADERS]);
+  addSheet(spreadsheet, 'Outbound_Log', [[
+    'ID_Outbound', 'Tanggal_Order', 'No_DO', 'Tujuan_Customer', 'Kode_SKU', 'Nama_Barang', 'Qty',
+    'Tanggal_Dispatch', 'Tgl_Target_Kirim', 'Tgl_Aktual_Tiba', 'Status_OTD', 'Status_Kirim', 'Link_PDF'
+  ]]);
+
+  // Reconcile memastikan RECEIVED/PENDING_PUTAWAY masuk Stok_Karantina (hold), Stok_Aktif tetap.
+  harness.run('reconcileInventoryMaster_')('EPIC');
+  const stockAfterReconcile = spreadsheet.getSheetByName('Stok_Gudang').rows[1];
+  assert.equal(Number(stockAfterReconcile[4]), 5, 'Stok_Aktif tetap 5');
+  assert.equal(Number(stockAfterReconcile[5]), 10, 'Stok_Karantina menjadi 10 dari RECEIVED pending putaway');
+
+  // Picking qty 12 berhasil: potong Stok_Aktif dulu (5) lalu sisa dari Stok_Karantina (7).
+  const pick = harness.run('createPicking')({
+    warehouse: 'EPIC',
+    params: { noDo: 'DO-001', tujuanCustomer: 'TOKO A', kodeSku: 'SKU-A', qty: 12, tglTargetKirim: '2026-12-10' },
+    session: { namaLengkap: 'Tester Outbound' }
+  });
+  assert.equal(pick.statusKirim, 'PICKED');
+  const stockAfterPick = spreadsheet.getSheetByName('Stok_Gudang').rows[1];
+  assert.equal(Number(stockAfterPick[4]), 0, 'Stok_Aktif terpotong habis dulu');
+  assert.equal(Number(stockAfterPick[5]), 3, 'Sisa 7 dipotong dari Stok_Karantina');
+
+  // Picking qty 16 ditolak karena total tersedia hanya 3.
+  assert.throws(function () {
+    harness.run('createPicking')({
+      warehouse: 'EPIC',
+      params: { noDo: 'DO-002', tujuanCustomer: 'TOKO B', kodeSku: 'SKU-A', qty: 16, tglTargetKirim: '2026-12-10' },
+      session: { namaLengkap: 'Tester Outbound' }
+    });
+  }, function (error) {
+    assert.equal(appErrorCode(error), 400);
+    assert.match(String(error.message), /tidak mencukupi/i);
+    assert.match(String(error.message), /total:\s*3/i);
+    return true;
+  });
+
+  // Stok tidak berubah setelah penolakan.
+  const stockAfterReject = spreadsheet.getSheetByName('Stok_Gudang').rows[1];
+  assert.equal(Number(stockAfterReject[4]), 0);
+  assert.equal(Number(stockAfterReject[5]), 3);
+});
+
+test('Transisi RECEIVED -> PUTAWAY_COMPLETED memindahkan sisa karantina ke Stok_Aktif tanpa double-posting Kartu_Stok', function () {
+  const harness = buildHarness({ files: ['InboundService.gs', 'InventoryService.gs'] });
+  const spreadsheet = harness.spreadsheet('EPIC');
+  addSheet(spreadsheet, 'Inbound_Log', [
+    INBOUND_HEADERS,
+    ['IN-RCV-2', '2026-12-01', 'PO-2', 'Supplier A', 'SKU-B', 'Barang B', '10', '10', '0', 'RECEIVED', '', 'RAK-B']
+  ]);
+  addSheet(spreadsheet, 'Stok_Gudang', [
+    STOCK_HEADERS,
+    ['EPIC', 'SKU-B', 'Barang B', 'RAK-B', '0', '10', '2026-12-01 08:00:00']
+  ]);
+  addSheet(spreadsheet, 'Kartu_Stok', [KARTU_HEADERS]);
+
+  const putaway = harness.run('executePutaway');
+  const ctx = {
+    warehouse: 'EPIC',
+    params: { idInbound: 'IN-RCV-2' },
+    session: { namaLengkap: 'Tester Putaway' }
+  };
+
+  const first = putaway(ctx);
+  const stockSheet = spreadsheet.getSheetByName('Stok_Gudang');
+  const kartuSheet = spreadsheet.getSheetByName('Kartu_Stok');
+  const inboundSheet = spreadsheet.getSheetByName('Inbound_Log');
+
+  assert.equal(first.status, 'PUTAWAY_COMPLETED');
+  assert.equal(Number(stockSheet.rows[1][4]), 10, 'Stok_Aktif bertambah dari karantina');
+  assert.equal(Number(stockSheet.rows[1][5]), 0, 'Stok_Karantina berkurang jadi 0');
+  assert.equal(inboundSheet.rows[1][9], 'PUTAWAY_COMPLETED');
+  assert.equal(kartuSheet.rows.length, 2, 'hanya 1 baris mutasi INBOUND');
+  assert.equal(kartuSheet.rows[1][3], 'IN-RCV-2');
+  assert.equal(kartuSheet.rows[1][4], 'INBOUND');
+  assert.equal(kartuSheet.rows[1][6], 10);
+
+  // Panggil ulang (idempotent / upsert): tidak double-posting.
+  const second = putaway(ctx);
+  assert.equal(Number(stockSheet.rows[1][4]), 10, 'Stok_Aktif tidak double');
+  assert.equal(Number(stockSheet.rows[1][5]), 0, 'Stok_Karantina tetap 0');
+  assert.equal(kartuSheet.rows.length, 2, 'Kartu_Stok tidak bertambah');
+  assert.equal(second.idempotent === true || second.upserted === true || second.alreadyProcessed === true || second.qtyDelta === 0, true);
+});

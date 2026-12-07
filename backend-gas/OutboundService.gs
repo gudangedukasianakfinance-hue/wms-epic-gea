@@ -878,11 +878,13 @@ function createPicking(ctx) {
   try {
     const spreadsheet = getWarehouseSpreadsheet_(warehouse);
     const stock = getStockSnapshot_(spreadsheet, kodeSku);
+    const totalTersedia = toNumber_(stock.saldoAwal) + toNumber_(stock.stokKarantina);
 
-    if (!stock.row || stock.saldoAwal < qty) {
+    if (!stock.row || totalTersedia < qty) {
       throw createAppError(
         400,
-        'Stok aktif untuk SKU ' + kodeSku + ' tidak mencukupi. Tersedia: ' + stock.saldoAwal + ', dibutuhkan: ' + qty + '.'
+        'Stok untuk SKU ' + kodeSku + ' tidak mencukupi. Tersedia aktif: ' + toNumber_(stock.saldoAwal) +
+        ', karantina: ' + toNumber_(stock.stokKarantina) + ', total: ' + totalTersedia + ', dibutuhkan: ' + qty + '.'
       );
     }
 
@@ -1124,10 +1126,12 @@ function applyOutboundStockMovements_(spreadsheet, operations, options) {
       }
 
       const state = ensureOutboundStockState_(stockState, stockRecords, sku, record.Nama_Barang, warehouse, true);
-      const before = state.balance;
+      const before = toNumber_(state.stokAktif);
       const after = before + qty;
 
-      state.balance = after;
+      state.stokAktif = after;
+      state.balance = after; // backward-compat
+      // Stok_Karantina tidak diubah saat rollback (saldo dikembalikan ke Stok_Aktif).
       state.changed = true;
       markOutboundLedgerRollback_(ledger, refKey, key);
 
@@ -1159,26 +1163,35 @@ function applyOutboundStockMovements_(spreadsheet, operations, options) {
     }
 
     const state = ensureOutboundStockState_(stockState, stockRecords, sku, record.Nama_Barang, warehouse, false);
+    const availableAktif = state ? toNumber_(state.stokAktif) : 0;
+    const availableKarantina = state ? toNumber_(state.stokKarantina) : 0;
+    const totalTersedia = availableAktif + availableKarantina;
 
-    if (!state || state.balance < qty) {
-      const available = state ? state.balance : 0;
+    if (!state || totalTersedia < qty) {
       throw createAppError(
         400,
-        'Stok aktif untuk SKU ' + sku + ' tidak mencukupi. Tersedia: ' + available + ', dibutuhkan: ' + qty + '.'
+        'Stok untuk SKU ' + sku + ' tidak mencukupi. Tersedia aktif: ' + availableAktif +
+        ', karantina: ' + availableKarantina + ', total: ' + totalTersedia + ', dibutuhkan: ' + qty + '.'
       );
     }
 
-    const before = state.balance;
-    const after = before - qty;
+    const beforeAktif = availableAktif;
+    const beforeKarantina = availableKarantina;
+    const ambilAktif = Math.min(beforeAktif, qty);
+    const sisa = qty - ambilAktif;
+    const afterAktif = beforeAktif - ambilAktif;
+    const afterKarantina = beforeKarantina - sisa;
 
-    state.balance = after;
+    state.stokAktif = afterAktif;
+    state.stokKarantina = afterKarantina;
+    state.balance = afterAktif; // backward-compat
     state.changed = true;
     markOutboundLedgerDeduction_(ledger, refKey, key);
 
     const mutationId = nextMutationId();
     mutationRows.push(buildOutboundMutationRow_(
       kartuRecords, mutationId, timestamp, state.kodeSku || sku, reference,
-      'OUTBOUND', before, 0, qty, after, pic
+      'OUTBOUND', beforeAktif, 0, qty, afterAktif, pic
     ));
     result.mutationIds.push(mutationId);
     result.deductedCount++;
@@ -1274,22 +1287,31 @@ function applyOutboundPickStockDeduction_(spreadsheet, record, qty, options) {
     };
   }
 
-  const stokSebelum = state.balance;
-  const stokSesudah = stokSebelum - qty;
+  const stokAktifSebelum = toNumber_(state.stokAktif);
+  const stokKarantinaSebelum = toNumber_(state.stokKarantina);
+  const totalTersedia = stokAktifSebelum + stokKarantinaSebelum;
+  const stokSebelum = stokAktifSebelum; // saldo kartu mengikuti Stok_Aktif
 
-  if (stokSesudah < 0) {
+  if (totalTersedia < qty) {
     return {
       deducted: false,
-      newBalance: stokSebelum,
+      newBalance: stokAktifSebelum,
       mutationId: '',
-      message: 'Stok aktif tidak mencukupi. Tersedia: ' + stokSebelum + ', dibutuhkan: ' + qty + '.',
+      message: 'Stok tidak mencukupi. Tersedia aktif: ' + stokAktifSebelum + ', karantina: ' + stokKarantinaSebelum + ', total: ' + totalTersedia + ', dibutuhkan: ' + qty + '.',
     };
   }
 
-  // === 3. PERBAIHI Stok_Aktif di Stok_Gudang ===
+  const ambilAktif = Math.min(stokAktifSebelum, qty);
+  const sisa = qty - ambilAktif;
+  const stokAktifSesudah = stokAktifSebelum - ambilAktif;
+  const stokKarantinaSesudah = stokKarantinaSebelum - sisa;
+  const stokSesudah = stokAktifSesudah;
+
+  // === 3. PERBARUI Stok_Aktif & Stok_Karantina di Stok_Gudang ===
   if (state.row) {
     updateRecordFields_(state.records, state.row.rowNumber, {
-      Stok_Aktif: stokSesudah,
+      Stok_Aktif: stokAktifSesudah,
+      Stok_Karantina: stokKarantinaSesudah,
       Last_Update: timestamp,
     });
   } else {
@@ -1299,8 +1321,8 @@ function applyOutboundPickStockDeduction_(spreadsheet, record, qty, options) {
       Kode_SKU: sku,
       Nama_Barang: record.Nama_Barang || '',
       Lokasi_Rak: record.Lokasi_Rak || 'UNASSIGNED',
-      Stok_Aktif: stokSesudah,
-      Stok_Karantina: 0,
+      Stok_Aktif: stokAktifSesudah,
+      Stok_Karantina: stokKarantinaSesudah,
       Last_Update: timestamp,
     });
   }
@@ -1309,32 +1331,8 @@ function applyOutboundPickStockDeduction_(spreadsheet, record, qty, options) {
   const kartuRecordsBaru = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.KARTU_STOK);
   const mutationId = generateSequenceId_(kartuRecordsBaru, 'ID_Mutasi', 'MUT');
 
-  const kartuRecord = {
-    ID_Mutasi: mutationId,
-    Tanggal: timestamp,
-    Kode_SKU: sku,
-    Referensi_ID: idOutbound,
-    Jenis_Transaksi: 'OUTBOUND',
-    Saldo_Awal: stokSebelum,
-    Qty_Masuk: 0,
-    Qty_Keluar: qty,
-    Saldo_Akhir: stokSesudah,
-    PIC: pic,
-  };
-
   // Pastikan kolom ada sebelum setValues
   const headers = kartuRecordsBaru.headers;
-  const colIndexID_Mutasi = headers.indexOf('ID_Mutasi');
-  const colIndexTanggal = headers.indexOf('Tanggal');
-  const colIndexKode_SKU = headers.indexOf('Kode_SKU');
-  const colIndexReferensi_ID = headers.indexOf('Referensi_ID');
-  const colIndexJenis_Transaksi = headers.indexOf('Jenis_Transaksi');
-  const colIndexSaldo_Awal = headers.indexOf('Saldo_Awal');
-  const colIndexQty_Masuk = headers.indexOf('Qty_Masuk');
-  const colIndexQty_Keluar = headers.indexOf('Qty_Keluar');
-  const colIndexSaldo_Akhir = headers.indexOf('Saldo_Akhir');
-  const colIndexPIC = headers.indexOf('PIC');
-
   const rowValues = [];
   for (let i = 1; i <= headers.length; i++) {
     const h = headers[i - 1];
@@ -1364,13 +1362,11 @@ function applyOutboundPickStockDeduction_(spreadsheet, record, qty, options) {
   );
 
   // === 6. KEMBALIKAN RESULT ===
-  const newBalance = stokSesudah;
-
   return {
     deducted: true,
-    newBalance: newBalance,
+    newBalance: stokAktifSesudah,
     mutationId: mutationId,
-    message: 'Stok berhasil dipotong ' + qty + ' unit. Sisa Stok_Aktif: ' + newBalance,
+    message: 'Stok berhasil dipotong ' + qty + ' unit. Sisa Stok_Aktif: ' + stokAktifSesudah + ', Sisa Stok_Karantina: ' + stokKarantinaSesudah,
   };
 }
 
@@ -1449,13 +1445,17 @@ function buildOutboundStockState_(stockRecords) {
     const key = String(row.record.Kode_SKU == null ? '' : row.record.Kode_SKU).trim().toUpperCase();
     if (!key || Object.prototype.hasOwnProperty.call(state, key)) return;
 
+    const stokAktif = toNumber_(row.record.Stok_Aktif);
+    const stokKarantina = toNumber_(row.record.Stok_Karantina);
     state[key] = {
       key: key,
       row: row,
       records: stockRecords,
       kodeSku: normalizeText_(row.record.Kode_SKU),
       namaBarang: normalizeText_(row.record.Nama_Barang),
-      balance: toNumber_(row.record.Stok_Aktif),
+      balance: stokAktif, // backward-compat: saldo aktif
+      stokAktif: stokAktif,
+      stokKarantina: stokKarantina,
       changed: false,
       isNew: false,
       warehouse: ''
@@ -1487,6 +1487,8 @@ function ensureOutboundStockState_(stockState, stockRecords, kodeSku, namaBarang
     kodeSku: normalizeText_(kodeSku),
     namaBarang: normalizeText_(namaBarang),
     balance: 0,
+    stokAktif: 0,
+    stokKarantina: 0,
     changed: true,
     isNew: true,
     warehouse: normalizeText_(warehouse)
@@ -1520,7 +1522,8 @@ function writeOutboundStockState_(stockRecords, stockState, timestamp) {
 
     updateRows.push(entry.row);
     updateValues.push(stockRecords.headers.map(function (header) {
-      if (header === 'Stok_Aktif') return entry.balance;
+      if (header === 'Stok_Aktif') return toNumber_(entry.stokAktif);
+      if (header === 'Stok_Karantina') return toNumber_(entry.stokKarantina);
       if (header === 'Last_Update') return timestamp;
       return entry.row.record[header] === undefined ? '' : entry.row.record[header];
     }));
@@ -1534,8 +1537,8 @@ function writeOutboundStockState_(stockRecords, stockState, timestamp) {
       Kode_SKU: entry.kodeSku,
       Nama_Barang: entry.namaBarang,
       Lokasi_Rak: 'UNASSIGNED',
-      Stok_Aktif: entry.balance,
-      Stok_Karantina: 0,
+      Stok_Aktif: toNumber_(entry.stokAktif),
+      Stok_Karantina: toNumber_(entry.stokKarantina),
       Last_Update: timestamp
     });
   });

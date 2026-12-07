@@ -827,8 +827,12 @@
         items.forEach(function (item) {
           var code = String(item.Kode_SKU || '').trim().toUpperCase();
           if (!code) return;
+          var stokAktif = ui.num(item.Stok_Aktif);
+          var stokKarantina = ui.num(item.Stok_Karantina);
           stockMap[code] = {
-            stok: ui.num(item.Stok_Aktif),
+            stok: stokAktif,
+            stokAktif: stokAktif,
+            stokKarantina: stokKarantina,
             nama: String(item.Nama_Barang || ''),
             rak: String(item.Lokasi_Rak || '')
           };
@@ -876,7 +880,7 @@
       '</form>' +
       '<div class="confirm-panel" style="margin-top:14px">' +
         ui.ICONS.info +
-        '<span>Picking order akan tercatat dengan status <strong>PICKED</strong>. Stok belum dipotong sampai proses dispatch.</span>' +
+        '<span>Stok akan langsung dikunci dan dipotong saat picking dibuat (memprioritaskan Stok Aktif, lalu Karantina).</span>' +
       '</div>';
 
     ui.openModal({
@@ -905,15 +909,19 @@
           }
           var info = stockMap ? stockMap[code] : null;
           if (!info) {
-            hint.textContent = 'SKU belum terdaftar pada stok gudang ini — stok akan divalidasi server.';
+            hint.textContent = 'SKU belum terdaftar pada stok gudang ini - stok akan divalidasi server.';
             hint.classList.add('field-error');
             return;
           }
           hint.classList.remove('field-error');
-          hint.textContent = 'Tersedia ' + ui.formatNumber(info.stok) + ' unit' +
-            (info.rak ? ' di ' + info.rak : '') + (info.nama ? ' · ' + info.nama : '') + '.';
+          var aktif = ui.num(info.stokAktif != null ? info.stokAktif : info.stok);
+          var karantina = ui.num(info.stokKarantina);
+          var total = aktif + karantina;
+          hint.textContent = 'Stok Aktif: ' + ui.formatNumber(aktif) +
+            ' | Karantina (Received): ' + ui.formatNumber(karantina) +
+            ' (Total Siap Outbound: ' + ui.formatNumber(total) + ')' +
+            (info.rak ? ' di ' + info.rak : '') + (info.nama ? ' - ' + info.nama : '') + '.';
         }
-
         skuInput.addEventListener('input', updateHint);
         ensureStockMap().then(updateHint).catch(function () { /* diamkan */ });
 
