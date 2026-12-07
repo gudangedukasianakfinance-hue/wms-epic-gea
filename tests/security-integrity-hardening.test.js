@@ -351,6 +351,83 @@ test('executePutaway menyelesaikan seluruh Drive I/O di luar ScriptLock', functi
   assert.equal(harness.registry.locked, false);
 });
 
+test('executePutaway melakukan upsert Qty_RCV tanpa menggandakan Stok_Gudang/Kartu_Stok', function () {
+  const harness = buildHarness({ files: ['InboundService.gs'] });
+  const spreadsheet = harness.spreadsheet('EPIC');
+  const inboundSheet = addSheet(spreadsheet, 'Inbound_Log', [
+    INBOUND_HEADERS,
+    ['IN-UPSERT', '2026-12-01', 'PO-1', 'Supplier A', 'SKU-A', 'Barang A', '10', '10', '0', 'PENDING_PUTAWAY', '', 'RAK-A']
+  ]);
+  const stockSheet = addSheet(spreadsheet, 'Stok_Gudang', [
+    STOCK_HEADERS,
+    ['EPIC', 'SKU-A', 'Barang A', 'RAK-A', '0', '0', '2026-12-01 08:00:00']
+  ]);
+  const kartuSheet = addSheet(spreadsheet, 'Kartu_Stok', [KARTU_HEADERS]);
+  const putaway = harness.run('executePutaway');
+  const ctx = {
+    warehouse: 'EPIC',
+    params: { idInbound: 'IN-UPSERT' },
+    session: { namaLengkap: 'Tester Putaway' }
+  };
+
+  const first = putaway(ctx);
+
+  assert.equal(first.qtyDelta, 10);
+  assert.equal(stockSheet.rows[1][4], 10, 'Stok_Gudang +10 setelah putaway pertama');
+  assert.equal(kartuSheet.rows.length, 2, 'tepat satu baris INBOUND baru');
+  assert.equal(kartuSheet.rows[1][3], 'IN-UPSERT');
+  assert.equal(kartuSheet.rows[1][4], 'INBOUND');
+  assert.equal(kartuSheet.rows[1][6], 10, 'Qty_Masuk = 10');
+  assert.equal(kartuSheet.rows[1][8], 10, 'Saldo_Akhir = 10');
+  assert.equal(inboundSheet.rows[1][9], 'PUTAWAY_COMPLETED');
+
+  // Staf mengedit Qty_RCV dari 10 menjadi 15 tanpa menambah baris baru.
+  inboundSheet.getRange(2, 7).setValue(15);
+  const second = putaway(ctx);
+
+  assert.equal(second.upserted, true);
+  assert.equal(second.qtySebelumnya, 10);
+  assert.equal(second.qtyDelta, 5);
+  assert.equal(stockSheet.rows[1][4], 15, 'Stok_Gudang menjadi 15, bukan 25');
+  assert.equal(kartuSheet.rows.length, 2, 'Kartu_Stok tetap satu baris mutasi INBOUND');
+  assert.equal(kartuSheet.rows[1][3], 'IN-UPSERT');
+  assert.equal(kartuSheet.rows[1][6], 15, 'Qty_Masuk diperbarui menjadi 15, bukan 25');
+  assert.equal(kartuSheet.rows[1][8], 15, 'Saldo_Akhir disesuaikan dengan delta');
+  assert.equal(inboundSheet.rows[1][9], 'PUTAWAY_COMPLETED');
+});
+
+test('syncCompletedPutawayFromSheet melakukan upsert Qty_RCV tanpa baris ganda', function () {
+  const harness = buildHarness({ files: ['InboundService.gs'] });
+  const spreadsheet = harness.spreadsheet('EPIC');
+  const inboundSheet = addSheet(spreadsheet, 'Inbound_Log', [
+    INBOUND_HEADERS,
+    ['IN-SYNC-UPSERT', '2026-12-01', 'PO-1', 'Supplier A', 'SKU-A', 'Barang A', '10', '10', '0', 'PUTAWAY_COMPLETED', '', 'RAK-A']
+  ]);
+  const stockSheet = addSheet(spreadsheet, 'Stok_Gudang', [
+    STOCK_HEADERS,
+    ['EPIC', 'SKU-A', 'Barang A', 'RAK-A', '0', '0', '2026-12-01 08:00:00']
+  ]);
+  const kartuSheet = addSheet(spreadsheet, 'Kartu_Stok', [KARTU_HEADERS]);
+  const sync = harness.run('syncCompletedPutawayFromSheet');
+
+  const first = sync('EPIC', 'Tester Sync');
+
+  assert.equal(first.syncedCount, 1);
+  assert.equal(stockSheet.rows[1][4], 10);
+  assert.equal(kartuSheet.rows.length, 2);
+  assert.equal(kartuSheet.rows[1][6], 10);
+  assert.equal(kartuSheet.rows[1][8], 10);
+
+  inboundSheet.getRange(2, 7).setValue(15);
+  const second = sync('EPIC', 'Tester Sync');
+
+  assert.equal(second.syncedCount, 1);
+  assert.equal(stockSheet.rows[1][4], 15, 'Stok_Gudang menjadi 15, bukan 25');
+  assert.equal(kartuSheet.rows.length, 2, 'Kartu_Stok tetap satu baris mutasi INBOUND');
+  assert.equal(kartuSheet.rows[1][6], 15, 'Qty_Masuk diperbarui menjadi 15');
+  assert.equal(kartuSheet.rows[1][8], 15, 'Saldo_Akhir disesuaikan dengan delta');
+});
+
 test('dispatchOutbound menyelesaikan seluruh Drive I/O di luar ScriptLock', function () {
   const harness = buildHarness({ files: ['OutboundService.gs'] });
   const spreadsheet = harness.spreadsheet('EPIC');
