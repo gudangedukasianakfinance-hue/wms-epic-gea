@@ -815,3 +815,57 @@ test('Transisi RECEIVED -> PUTAWAY_COMPLETED memindahkan sisa karantina ke Stok_
   assert.equal(kartuSheet.rows.length, 2, 'Kartu_Stok tidak bertambah');
   assert.equal(second.idempotent === true || second.upserted === true || second.alreadyProcessed === true || second.qtyDelta === 0, true);
 });
+
+test('transferAntarGudang memakai Stok_Aktif + Stok_Karantina (prioritas aktif dulu) dan menambah Stok_Aktif tujuan', function () {
+  const harness = buildHarness({ files: ['InventoryService.gs', 'InboundService.gs'] });
+  const source = harness.spreadsheet('EPIC');
+  const target = harness.spreadsheet('GEA');
+
+  addSheet(source, 'Stok_Gudang', [
+    STOCK_HEADERS,
+    ['EPIC', 'SKU-T', 'Barang Transfer', 'RAK-A', '5', '10', '2026-12-01 08:00:00']
+  ]);
+  addSheet(source, 'Kartu_Stok', [KARTU_HEADERS]);
+  addSheet(source, 'Transfer_Gudang', [[
+    'ID_Transfer', 'Tanggal', 'Tipe', 'Gudang_Asal', 'Gudang_Tujuan', 'Kode_SKU', 'Nama_Barang', 'Qty', 'Status', 'Link_PDF'
+  ]]);
+
+  addSheet(target, 'Stok_Gudang', [
+    STOCK_HEADERS,
+    ['GEA', 'SKU-T', 'Barang Transfer', 'RAK-B', '2', '0', '2026-12-01 08:00:00']
+  ]);
+  addSheet(target, 'Kartu_Stok', [KARTU_HEADERS]);
+  addSheet(target, 'Transfer_Gudang', [[
+    'ID_Transfer', 'Tanggal', 'Tipe', 'Gudang_Asal', 'Gudang_Tujuan', 'Kode_SKU', 'Nama_Barang', 'Qty', 'Status', 'Link_PDF'
+  ]]);
+
+  const result = harness.run('transferAntarGudang')({
+    warehouse: 'EPIC',
+    params: {
+      targetWarehouse: 'GEA',
+      kodeSku: 'SKU-T',
+      qty: 12,
+      pdfBase64: Buffer.from('%PDF-1.4 transfer').toString('base64'),
+      pdfFileName: 'transfer.pdf'
+    },
+    session: { namaLengkap: 'Tester Transfer' }
+  });
+
+  assert.equal(result.sourceWarehouse, 'EPIC');
+  assert.equal(result.targetWarehouse, 'GEA');
+  assert.equal(Number(result.qty), 12);
+
+  const sourceStock = source.getSheetByName('Stok_Gudang').rows[1];
+  const targetStock = target.getSheetByName('Stok_Gudang').rows[1];
+  assert.equal(Number(sourceStock[4]), 0, 'Stok_Aktif sumber dipotong dulu');
+  assert.equal(Number(sourceStock[5]), 3, 'Sisa potong diambil dari Stok_Karantina sumber');
+  assert.equal(Number(targetStock[4]), 14, 'Stok_Aktif tujuan bertambah penuh');
+  assert.equal(Number(targetStock[5]), 0, 'Stok_Karantina tujuan tidak berubah');
+
+  const sourceKartu = source.getSheetByName('Kartu_Stok').rows[1];
+  const targetKartu = target.getSheetByName('Kartu_Stok').rows[1];
+  assert.equal(sourceKartu[4], 'TRANSFER_OUT');
+  assert.equal(targetKartu[4], 'TRANSFER_IN');
+  assert.equal(Number(sourceKartu[7]), 12);
+  assert.equal(Number(targetKartu[6]), 12);
+});

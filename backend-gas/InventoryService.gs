@@ -1439,6 +1439,7 @@ function rollbackTransferWrites_(state) {
   attempt_('pulihkan Stok_Gudang asal', function () {
     restoreRecordFields_(state.sourceStock.records, state.sourceStock.row.rowNumber, {
       Stok_Aktif: state.sourceSaldoAwal,
+      Stok_Karantina: state.sourceKarantinaAwal !== undefined ? state.sourceKarantinaAwal : state.sourceStock.row.record.Stok_Karantina,
       Last_Update: state.sourceLastUpdate
     });
   });
@@ -1455,6 +1456,7 @@ function rollbackTransferWrites_(state) {
         ID_Gudang: state.targetStock.row.record.ID_Gudang,
         Nama_Barang: state.targetStock.row.record.Nama_Barang,
         Stok_Aktif: state.targetSaldoAwal,
+        Stok_Karantina: state.targetKarantinaAwal !== undefined ? state.targetKarantinaAwal : state.targetStock.row.record.Stok_Karantina,
         Last_Update: state.targetLastUpdate
       });
     });
@@ -1512,12 +1514,15 @@ function transferAntarGudang(ctx) {
   const sourceSpreadsheet = getWarehouseSpreadsheet_(sourceWarehouse);
   const targetSpreadsheet = getWarehouseSpreadsheet_(targetWarehouse);
   const preflightSourceStock = getStockSnapshot_(sourceSpreadsheet, kodeSku);
+  const preflightTotalTersedia = toNumber_(preflightSourceStock.saldoAwal) + toNumber_(preflightSourceStock.stokKarantina);
 
-  if (!preflightSourceStock.row || preflightSourceStock.saldoAwal < qty) {
+  if (!preflightSourceStock.row || preflightTotalTersedia < qty) {
     throw createAppError(
       400,
-      'Stok aktif untuk SKU ' + kodeSku + ' di gudang ' + sourceWarehouse +
-      ' tidak mencukupi. Tersedia: ' + preflightSourceStock.saldoAwal + ', dibutuhkan: ' + qty + '.'
+      'Stok untuk SKU ' + kodeSku + ' di gudang ' + sourceWarehouse +
+      ' tidak mencukupi. Tersedia aktif: ' + toNumber_(preflightSourceStock.saldoAwal) +
+      ', karantina: ' + toNumber_(preflightSourceStock.stokKarantina) +
+      ', total: ' + preflightTotalTersedia + ', dibutuhkan: ' + qty + '.'
     );
   }
 
@@ -1543,12 +1548,16 @@ function transferAntarGudang(ctx) {
   try {
     // Baca ulang di dalam lock agar saldo yang dipakai adalah saldo terkini.
     const sourceStock = getStockSnapshot_(sourceSpreadsheet, kodeSku);
+    const sourceAktifAwal = toNumber_(sourceStock.saldoAwal);
+    const sourceKarantinaAwal = toNumber_(sourceStock.stokKarantina);
+    const sourceTotalTersedia = sourceAktifAwal + sourceKarantinaAwal;
 
-    if (!sourceStock.row || sourceStock.saldoAwal < qty) {
+    if (!sourceStock.row || sourceTotalTersedia < qty) {
       throw createAppError(
         400,
-        'Stok aktif untuk SKU ' + kodeSku + ' di gudang ' + sourceWarehouse +
-        ' tidak mencukupi. Tersedia: ' + sourceStock.saldoAwal + ', dibutuhkan: ' + qty + '.'
+        'Stok untuk SKU ' + kodeSku + ' di gudang ' + sourceWarehouse +
+        ' tidak mencukupi. Tersedia aktif: ' + sourceAktifAwal +
+        ', karantina: ' + sourceKarantinaAwal + ', total: ' + sourceTotalTersedia + ', dibutuhkan: ' + qty + '.'
       );
     }
 
@@ -1565,9 +1574,12 @@ function transferAntarGudang(ctx) {
       'TRX'
     );
     const timestamp = currentTimestamp_();
-    const sourceSaldoAwal = sourceStock.saldoAwal;
-    const sourceSaldoAkhir = sourceSaldoAwal - qty;
-    const targetSaldoAwal = targetStock.saldoAwal;
+    const sourceSaldoAwal = sourceAktifAwal;
+    const ambilAktif = Math.min(sourceAktifAwal, qty);
+    const sisaKarantina = qty - ambilAktif;
+    const sourceSaldoAkhir = sourceAktifAwal - ambilAktif;
+    const sourceKarantinaAkhir = sourceKarantinaAwal - sisaKarantina;
+    const targetSaldoAwal = toNumber_(targetStock.saldoAwal);
     const targetSaldoAkhir = targetSaldoAwal + qty;
     const pic = getSessionPic_(ctx);
 
@@ -1577,7 +1589,9 @@ function transferAntarGudang(ctx) {
       sourceStock: sourceStock,
       targetStock: targetStock,
       sourceSaldoAwal: sourceSaldoAwal,
+      sourceKarantinaAwal: sourceKarantinaAwal,
       targetSaldoAwal: targetSaldoAwal,
+      targetKarantinaAwal: toNumber_(targetStock.stokKarantina),
       sourceLastUpdate: sourceStock.row.record.Last_Update,
       targetLastUpdate: targetStock.row ? targetStock.row.record.Last_Update : '',
       idTransfer: idTransfer,
@@ -1590,6 +1604,7 @@ function transferAntarGudang(ctx) {
       // ---------- Gudang asal ----------
       updateRecordFields_(sourceStock.records, sourceStock.row.rowNumber, {
         Stok_Aktif: sourceSaldoAkhir,
+        Stok_Karantina: sourceKarantinaAkhir,
         Last_Update: timestamp
       });
 

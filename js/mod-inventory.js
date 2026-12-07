@@ -1,5 +1,5 @@
 /**
- * mod-inventory.js — Modul 3 Inventory & Transfer
+ * mod-inventory.js - Modul 3 Inventory & Transfer
  * Sub-tab: Stok real-time, Kartu Stok, Transfer antar gudang.
  */
 
@@ -17,16 +17,19 @@
     sub: 'stock',
     stockItems: [],
     stockLoaded: false,
-    stockVisibleLimit: 100,
-    stockCriteria: null,
+    stockVisibleLimit: ui.TABLE_PAGE_SIZE,
     kartuItems: [],
     kartuLoaded: false,
     kartuVisibleLimit: 100,
     kartuCriteria: null,
     kartuSku: '',
     kartuMonth: ui.currentMonthWita(),
+    kartuType: '',
+    kartuPage: 1,
+    kartuPageSize: 25,
     stockFilter: null,
-    kartuFilter: null
+    kartuFilter: null,
+    transferSubmitting: false
   };
   var panel = null;
   var stockLoadGen = 0;
@@ -73,22 +76,22 @@
         '<div class="stat-grid">' +
           '<article class="stat-card stat-card--accent">' +
             '<span class="stat-card__label">SKU Terdaftar</span>' +
-            '<strong class="stat-card__value" data-stat="sku">—</strong>' +
+            '<strong class="stat-card__value" data-stat="sku">-</strong>' +
             '<span class="stat-card__meta">Baris pada Stok_Gudang</span>' +
           '</article>' +
           '<article class="stat-card">' +
             '<span class="stat-card__label">Total Stok Aktif</span>' +
-            '<strong class="stat-card__value" data-stat="aktif">—</strong>' +
+            '<strong class="stat-card__value" data-stat="aktif">-</strong>' +
             '<span class="stat-card__meta">Unit siap dialokasikan</span>' +
           '</article>' +
           '<article class="stat-card">' +
             '<span class="stat-card__label">Total Karantina</span>' +
-            '<strong class="stat-card__value" data-stat="karantina">—</strong>' +
+            '<strong class="stat-card__value" data-stat="karantina">-</strong>' +
             '<span class="stat-card__meta">Unit tertahan hasil QC</span>' +
           '</article>' +
           '<article class="stat-card">' +
             '<span class="stat-card__label">Stok Menipis</span>' +
-            '<strong class="stat-card__value" data-stat="menipis">—</strong>' +
+            '<strong class="stat-card__value" data-stat="menipis">-</strong>' +
             '<span class="stat-card__meta">≤ ' + ui.esc(String((WMS.config && WMS.config.LOW_STOCK_THRESHOLD) || 10)) + ' unit aktif</span>' +
           '</article>' +
         '</div>' +
@@ -99,45 +102,22 @@
             '<span class="pill" id="stock-count">0 SKU</span>' +
           '</div>' +
           '<div class="toolbar">' +
-            ui.searchField('stock-search', 'Cari SKU, nama barang, rak…') +
-            '<select id="stock-filter" class="select select--sm" aria-label="Filter status stok">' +
-              '<option value="">Semua status</option>' +
-              '<option value="TERSEDIA">Tersedia</option>' +
-              '<option value="MENIPIS">Menipis</option>' +
-              '<option value="KARANTINA">Ada karantina</option>' +
-            '</select>' +
-            '<span class="toolbar__spacer"></span>' +
-            '<span class="toolbar__note">Urut A–Z · Sumber: <code>Stok_Gudang</code></span>' +
-          '</div>' +
-          '<div class="table-wrap">' +
-            '<table class="data-table" id="stock-table">' +
-              '<thead><tr>' +
-                '<th>SKU</th><th>NAMA BARANG (A–Z)</th><th class="center">LOKASI RAK</th>' +
-                '<th class="num">STOK AKTIF</th><th class="num">STOK KARANTINA</th>' +
-                '<th class="num">TOTAL STOK</th><th class="center">STATUS</th><th class="num nowrap">PEMBARUAN TERAKHIR</th>' +
-              '</tr></thead>' +
-              '<tbody id="stock-body">' + ui.tableLoadingRow(STOCK_COLSPAN, 5) + '</tbody>' +
-            '</table>' +
-          '</div>' +
-        '</div>' +
-      '</section>' +
-
-      '<section class="subpanel" data-subpanel="kartu" hidden>' +
-        '<div class="card">' +
-          '<div class="card__head">' +
-            '<div><h3>Buku Besar Kartu Stok</h3><p>Setiap baris mencatat Saldo_Awal, Qty_Masuk, Qty_Keluar, dan Saldo_Akhir.</p></div>' +
-            '<span class="pill" id="kartu-count">0 mutasi</span>' +
-          '</div>' +
-          '<div class="toolbar">' +
             '<select id="kartu-sku" class="select select--sm" data-sku-select data-sku-all="true" aria-label="Filter SKU kartu stok" style="min-width:240px">' +
               ui.skuSelectOptions('', true, 'Semua SKU') +
             '</select>' +
-            ui.searchField('kartu-search', 'Cari outlet, referensi, jenis, PIC…') +
+            ui.searchField('kartu-search', 'Cari outlet, referensi, jenis, PIC...') +
+            '<select id="kartu-type-filter" class="select select--sm" aria-label="Filter jenis transaksi kartu stok">' +
+              '<option value="">Semua Jenis (Inbound &amp; Outbound)</option>' +
+              '<option value="INBOUND">Inbound (Barang Masuk)</option>' +
+              '<option value="OUTBOUND">Outbound (Barang Keluar)</option>' +
+              '<option value="TRANSFER">Transfer Antar-Gudang</option>' +
+              '<option value="OPNAME">Stock Opname / Adjustment</option>' +
+            '</select>' +
             '<select id="kartu-month-filter" class="select select--sm" aria-label="Filter bulan kartu stok">' +
               ui.monthOptionsHtml(monthSeedItems().concat(state.kartuItems), kartuMonthDate, state.kartuMonth, 36) +
             '</select>' +
             '<span class="toolbar__spacer"></span>' +
-            '<span class="toolbar__note">Urut kronologis · <code>Kartu_Stok</code> · Tanpa SKU dibatasi 300 mutasi terbaru; pilih SKU untuk riwayat bulan lama penuh.</span>' +
+            '<span class="toolbar__note">Urut kronologis - <code>Kartu_Stok</code> - Tanpa SKU dibatasi 300 mutasi terbaru; pilih SKU untuk riwayat bulan lama penuh.</span>' +
           '</div>' +
           '<div id="kartu-limit-banner" role="status" aria-live="polite" hidden style="margin:12px 0;padding:12px 14px;border:1px solid #f59e0b;border-left:4px solid #f59e0b;border-radius:10px;background:#fffbeb;color:#92400e;font-size:13px;line-height:1.45;">' +
             '<strong>Data dibatasi 300 mutasi terbaru.</strong> Pilih SKU tertentu untuk melihat riwayat bulan lama secara penuh.' +
@@ -152,6 +132,7 @@
               '<tbody id="kartu-body">' + ui.tableLoadingRow(KARTU_COLSPAN, 4) + '</tbody>' +
             '</table>' +
           '</div>' +
+          '<div id="kartu-pagination" class="table-pagination" style="margin-top:10px;"></div>' +
         '</div>' +
       '</section>' +
 
@@ -190,7 +171,7 @@
                       '<input type="file" id="transfer-file" accept="application/pdf,.pdf">' +
                       '<span class="file-drop__icon">' + ui.ICONS.file + '</span>' +
                       '<span class="file-drop__title">Pilih atau tarik berkas PDF ke sini</span>' +
-                      '<span class="file-drop__hint">Wajib PDF · maksimal 5 MB · disalin ke kedua GDrive</span>' +
+                      '<span class="file-drop__hint">Wajib PDF - maksimal 5 MB - disalin ke kedua GDrive</span>' +
                     '</div>' +
                     '<div class="file-chip" data-transfer-chip hidden></div>' +
                   '</div>' +
@@ -336,9 +317,9 @@
       var search = stockSearchText(item);
       var namaCell = kodeSku
         ? '<button type="button" class="table-link" data-kartu-sku="' + ui.esc(kodeSku) + '" title="Buka Kartu Stok ' + ui.esc(namaBarang || kodeSku) + '">' +
-            ui.esc(namaBarang || '—') +
+            ui.esc(namaBarang || '-') +
           '</button>'
-        : ui.esc(namaBarang || '—');
+        : ui.esc(namaBarang || '-');
 
       var stokAktif = Number(item.Stok_Aktif || 0);
       var stokKarantina = Number(item.Stok_Karantina || 0);
@@ -346,9 +327,9 @@
       var karantinaClass = stokKarantina > 0 ? 'num--karantina' : '';
 
       return '<tr data-row data-kartu-sku="' + ui.esc(kodeSku) + '" data-status="' + ui.esc(status) + '" data-search="' + ui.esc(search) + '">' +
-        '<td class="nowrap">' + ui.esc(kodeSku || '—') + '</td>' +
+        '<td class="nowrap">' + ui.esc(kodeSku || '-') + '</td>' +
         '<td>' + namaCell + '</td>' +
-        '<td class="nowrap"><code>' + ui.esc(item.Lokasi_Rak || '—') + '</code></td>' +
+        '<td class="nowrap"><code>' + ui.esc(item.Lokasi_Rak || '-') + '</code></td>' +
         '<td class="num">' + qtyOrZero(stokAktif) + '</td>' +
         '<td class="num ' + karantinaClass + '">' + qtyOrZero(stokKarantina) + '</td>' +
         '<td class="num"><strong>' + qtyOrZero(totalStok) + '</strong></td>' +
@@ -462,16 +443,28 @@
     ].join(' ').toLowerCase();
   }
 
+  function matchesKartuType(item, type) {
+    var t = String(type || '').toUpperCase();
+    if (!t) return true;
+    var jenis = String(item && item.Jenis_Transaksi || '').toUpperCase();
+    if (t === 'INBOUND') return jenis.indexOf('INBOUND') !== -1 || jenis.indexOf('PUTAWAY') !== -1;
+    if (t === 'OUTBOUND') return jenis.indexOf('OUTBOUND') !== -1;
+    if (t === 'TRANSFER') return jenis.indexOf('TRANSFER') !== -1;
+    if (t === 'OPNAME') return jenis.indexOf('OPNAME') !== -1 || jenis.indexOf('ADJUSTMENT') !== -1;
+    return true;
+  }
+
+
   /**
    * Baris virtual hanya indikator audit bagi order yang belum punya ledger.
-   * Saldonya tidak nyata, jadi tampilkan "—" alih-alih angka 0.
+   * Saldonya tidak nyata, jadi tampilkan "-" alih-alih angka 0.
    *
    * @param {Object} item Baris Kartu_Stok.
    * @param {*} value Nilai saldo dari backend.
    * @return {string} Saldo tampilan.
    */
   function balanceOrDash(item, value) {
-    return item && item.isVirtual ? '—' : qtyOrZero(value);
+    return item && item.isVirtual ? '-' : qtyOrZero(value);
   }
 
   /**
@@ -487,6 +480,43 @@
     banner.style.display = capped ? 'block' : 'none';
   }
 
+  function renderKartuPagination(totalFiltered, page, pageSize, totalPages) {
+    var wrap = panel && panel.querySelector('#kartu-pagination');
+    if (!wrap) return;
+    if (!totalFiltered) {
+      wrap.innerHTML = '';
+      return;
+    }
+    var startItem = ((page - 1) * pageSize) + 1;
+    var endItem = Math.min(page * pageSize, totalFiltered);
+    var maxButtons = 5;
+    var startPage = Math.max(1, page - Math.floor(maxButtons / 2));
+    var endPage = Math.min(totalPages, startPage + maxButtons - 1);
+    startPage = Math.max(1, endPage - maxButtons + 1);
+
+    var pageButtons = '';
+    for (var p = startPage; p <= endPage; p++) {
+      pageButtons += '<button type="button" class="btn btn--ghost btn--sm ' + (p === page ? 'is-active' : '') + '" data-kartu-page="' + p + '"' + (p === page ? ' aria-current="page"' : '') + '>' + p + '</button>';
+    }
+
+    var sizeOptions = [15, 25, 50, 100].map(function (size) {
+      return '<option value="' + size + '"' + (Number(pageSize) === size ? ' selected' : '') + '>' + size + ' / halaman</option>';
+    }).join('');
+
+    wrap.innerHTML =
+      '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;">' +
+        '<div class="muted" style="font-size:12px;">Menampilkan ' + startItem + '-' + endItem + ' dari ' + totalFiltered + ' mutasi (Halaman ' + page + ' dari ' + totalPages + ')</div>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">' +
+          '<button type="button" class="btn btn--ghost btn--sm" data-kartu-page="1"' + (page <= 1 ? ' disabled' : '') + '>&laquo; Awal</button>' +
+          '<button type="button" class="btn btn--ghost btn--sm" data-kartu-page="' + (page - 1) + '"' + (page <= 1 ? ' disabled' : '') + '>&lsaquo; Sebelumnya</button>' +
+          pageButtons +
+          '<button type="button" class="btn btn--ghost btn--sm" data-kartu-page="' + (page + 1) + '"' + (page >= totalPages ? ' disabled' : '') + '>Berikutnya &rsaquo;</button>' +
+          '<button type="button" class="btn btn--ghost btn--sm" data-kartu-page="' + totalPages + '"' + (page >= totalPages ? ' disabled' : '') + '>Akhir &raquo;</button>' +
+          '<select id="kartu-page-size" class="select select--sm" aria-label="Jumlah baris per halaman kartu stok" style="width:auto;min-width:120px;">' + sizeOptions + '</select>' +
+        '</div>' +
+      '</div>';
+  }
+
   function renderKartu() {
     var tbody = panel && panel.querySelector('#kartu-body');
     if (!tbody) return;
@@ -496,17 +526,27 @@
 
     if (!state.kartuItems.length) {
       tbody.innerHTML = ui.tableEmptyRow(KARTU_COLSPAN, 'Belum ada mutasi', state.kartuSku
-        ? 'Tidak ada pergerakan stok untuk SKU ' + state.kartuSku + '.'
+        ? 'Tidak ada pergerakan stok untuk SKU ' + ui.esc(state.kartuSku) + '.'
         : 'Mutasi akan tercatat setelah ada transaksi inbound, outbound, transfer, atau adjustment SO.');
       if (count) count.textContent = '0 mutasi';
+      renderKartuPagination(0, 1, state.kartuPageSize || 25, 1);
       return;
     }
 
     var criteria = state.kartuCriteria || null;
     var filtered = kartuMonthFilteredItems().filter(function (item) {
+      if (!matchesKartuType(item, state.kartuType)) return false;
       return matchesCriteria(kartuSearchText(item), criteria);
     });
-    var visible = filtered.slice(0, state.kartuVisibleLimit);
+
+    var pageSize = Math.max(1, Number(state.kartuPageSize) || 25);
+    var totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+    var page = Math.min(Math.max(1, Number(state.kartuPage) || 1), totalPages);
+    state.kartuPage = page;
+    state.kartuPageSize = pageSize;
+
+    var startIndex = (page - 1) * pageSize;
+    var visible = filtered.slice(startIndex, startIndex + pageSize);
 
     tbody.innerHTML = visible.map(function (item) {
       var referensi = String(item.Referensi_ID || '').trim();
@@ -523,25 +563,25 @@
 
       return '<tr data-row data-search="' + ui.esc(search) + '">' +
         '<td class="nowrap muted">' + ui.esc(ui.formatDateTime(item.Tanggal)) + '</td>' +
-        '<td class="nowrap">' + ui.esc(item.Kode_SKU || '—') + '</td>' +
-        '<td>' + ui.cellStack(namaOutlet || '—', subtext) + '</td>' +
+        '<td class="nowrap">' + ui.esc(item.Kode_SKU || '-') + '</td>' +
+        '<td>' + ui.cellStack(namaOutlet || '-', subtext) + '</td>' +
         '<td>' + ui.badge(item.Jenis_Transaksi) +
           (item.isVirtual ? ' ' + ui.badge('VIRTUAL') : '') + '</td>' +
         '<td class="num">' + balanceOrDash(item, item.Saldo_Awal) + '</td>' +
         '<td class="num ' + (ui.num(item.Qty_Masuk) > 0 ? 'num--pos' : '') + '">' + qtyOrZero(item.Qty_Masuk) + '</td>' +
         '<td class="num ' + (ui.num(item.Qty_Keluar) > 0 ? 'num--neg' : '') + '">' + qtyOrZero(item.Qty_Keluar) + '</td>' +
         '<td class="num"><strong>' + balanceOrDash(item, item.Saldo_Akhir) + '</strong></td>' +
-        '<td class="nowrap">' + ui.esc(item.PIC || '—') + '</td>' +
+        '<td class="nowrap">' + ui.esc(item.PIC || '-') + '</td>' +
       '</tr>';
     }).join('') +
-      ui.showMoreRow(KARTU_COLSPAN, visible.length, filtered.length, 'mutasi') +
       '<tr class="table-state" data-empty-row hidden><td colspan="' + KARTU_COLSPAN + '">' +
-        ui.emptyState('Tidak ada hasil', 'Ubah kata kunci pencarian atau pilih SKU lain.') +
+        ui.emptyState('Tidak ada hasil', 'Ubah kata kunci pencarian, jenis transaksi, atau pilih SKU lain.') +
       '</td></tr>';
 
     var emptyRow = tbody.querySelector('[data-empty-row]');
     if (emptyRow) emptyRow.hidden = filtered.length > 0;
     if (count) count.textContent = filtered.length + ' mutasi';
+    renderKartuPagination(filtered.length, page, pageSize, totalPages);
   }
 
   function renderKartuError(error) {
@@ -567,8 +607,10 @@
       if (gen !== kartuLoadGen) return;
       state.kartuItems = kartuSort(data && Array.isArray(data.items) ? data.items : []);
       state.kartuLoaded = true;
-      // Silent refresh mempertahankan jumlah baris yang sedang dibuka user.
-      if (!opts.silent) state.kartuVisibleLimit = ui.TABLE_PAGE_SIZE;
+      // Silent refresh mempertahankan halaman/posisi yang sedang dibuka user.
+      if (!opts.silent) {
+        state.kartuPage = 1;
+      }
       refreshKartuMonthOptions();
       renderKartu();
     } catch (error) {
@@ -652,9 +694,12 @@
     }
 
     hint.classList.remove('field-error');
-    hint.textContent = 'Tersedia ' + ui.formatNumber(ui.num(item.Stok_Aktif)) + ' unit' +
+    var aktif = ui.num(item.Stok_Aktif);
+    var karantina = ui.num(item.Stok_Karantina);
+    var total = aktif + karantina;
+    hint.textContent = 'Tersedia: ' + ui.formatNumber(aktif) + ' Aktif + ' + ui.formatNumber(karantina) + ' Karantina (Total ' + ui.formatNumber(total) + ' unit)' +
       (item.Lokasi_Rak ? ' di ' + item.Lokasi_Rak : '') +
-      (item.Nama_Barang ? ' · ' + item.Nama_Barang : '') + '.';
+      (item.Nama_Barang ? ' - ' + item.Nama_Barang : '') + '.';
   }
 
   function renderTransferChip() {
@@ -759,25 +804,26 @@
         '</div>' +
       '</div>' +
       '<div class="transfer-summary">' +
-        '<div class="detail"><span class="detail__label">SKU / Barang</span><span class="detail__value">' + ui.esc(data.kodeSku) + ' · ' + ui.esc(data.namaBarang || '—') + '</span></div>' +
+        '<div class="detail"><span class="detail__label">SKU / Barang</span><span class="detail__value">' + ui.esc(data.kodeSku) + ' - ' + ui.esc(data.namaBarang || '-') + '</span></div>' +
         '<div class="detail"><span class="detail__label">Qty Transfer</span><span class="detail__value">' + ui.formatNumber(data.qty) + ' unit</span></div>' +
-        '<div class="detail"><span class="detail__label">Stok Asal Setelah</span><span class="detail__value">' + ui.formatNumber(data.sourceAfter) + ' unit</span></div>' +
-        '<div class="detail"><span class="detail__label">Penambahan Stok Tujuan</span><span class="detail__value">+' + ui.formatNumber(data.qty) + ' unit</span></div>' +
-        '<div class="detail detail--full"><span class="detail__label">Surat Jalan</span><span class="detail__value">' + ui.esc(data.file.name) + ' · ' + ui.esc(WMS.file.formatSize(data.file.size)) + '</span></div>' +
+        '<div class="detail"><span class="detail__label">Stok Asal Tersedia</span><span class="detail__value">' + ui.formatNumber(ui.num(data.sourceAktif)) + ' Aktif + ' + ui.formatNumber(ui.num(data.sourceKarantina)) + ' Karantina (Total ' + ui.formatNumber(data.sourceNow) + ')</span></div>' +
+        '<div class="detail"><span class="detail__label">Stok Asal Setelah</span><span class="detail__value">' + ui.formatNumber(data.sourceAfter) + ' unit (total)</span></div>' +
+        '<div class="detail"><span class="detail__label">Penambahan Stok Tujuan</span><span class="detail__value">+' + ui.formatNumber(data.qty) + ' unit (Stok Aktif)</span></div>' +
+        '<div class="detail detail--full"><span class="detail__label">Surat Jalan</span><span class="detail__value">' + ui.esc(data.file.name) + ' - ' + ui.esc(WMS.file.formatSize(data.file.size)) + '</span></div>' +
       '</div>' +
       '<div class="confirm-panel confirm-panel--warning">' +
         ui.ICONS.alert +
-        '<span>Arah transfer <strong>' + ui.esc(source) + ' → ' + ui.esc(target) + '</strong> tidak dapat dibatalkan. Pastikan gudang asal dan tujuan sudah benar.</span>' +
+        '<span>Arah transfer <strong>' + ui.esc(source) + ' -> ' + ui.esc(target) + '</strong> tidak dapat dibatalkan. Sistem akan memotong <strong>Stok Aktif dulu</strong>, lalu <strong>Stok Karantina</strong> bila perlu. Pastikan gudang asal dan tujuan sudah benar.</span>' +
       '</div>';
 
     ui.confirm({
-      eyebrow: 'Inventory · Transfer',
+      eyebrow: 'Inventory - Transfer',
       title: 'Konfirmasi Transfer',
       subtitle: 'Periksa arah perpindahan stok sebelum eksekusi.',
       body: body,
       confirmLabel: 'Eksekusi Transfer',
       cancelLabel: 'Periksa Kembali',
-      busyLabel: 'Memproses dual-write…',
+      busyLabel: 'Memproses dual-write...',
       onConfirm: async function () {
         var prepared = await WMS.file.prepare(data.file);
         var result = await WMS.api.request('TRANSFER_GUDANG', {
@@ -789,9 +835,11 @@
         }, { timeout: (WMS.config && WMS.config.UPLOAD_TIMEOUT) || 120000 });
 
         resetTransferForm();
+        state.kartuLoaded = false;
+        if (WMS.touch) WMS.touch('inventory');
         ui.toast(
           (result.idTransfer || 'Transfer') + ': ' + data.kodeSku + ' ' + ui.formatNumber(data.qty) +
-          ' unit dari ' + data.source + ' ke ' + data.target + ' selesai.',
+          ' unit dari ' + source + ' ke ' + target + ' selesai.',
           'success',
           'Transfer berhasil'
         );
@@ -803,6 +851,7 @@
 
   function submitTransfer(event) {
     event.preventDefault();
+    if (state.transferSubmitting) return;
     var errorBox = panel.querySelector('#transfer-error');
     ui.showInlineError(errorBox, '');
 
@@ -840,10 +889,12 @@
       return;
     }
 
-    var available = ui.num(stock.Stok_Aktif);
+    var availableAktif = ui.num(stock.Stok_Aktif);
+    var availableKarantina = ui.num(stock.Stok_Karantina);
+    var available = availableAktif + availableKarantina;
 
     if (qty > available) {
-      ui.showInlineError(errorBox, 'Stok aktif tidak mencukupi. Tersedia ' + ui.formatNumber(available) + ' unit.');
+      ui.showInlineError(errorBox, 'Stok tidak mencukupi. Tersedia: ' + ui.formatNumber(availableAktif) + ' Aktif + ' + ui.formatNumber(availableKarantina) + ' Karantina (Total ' + ui.formatNumber(available) + ' unit).');
       return;
     }
 
@@ -859,16 +910,24 @@
       return;
     }
 
-    openTransferConfirm({
-      targetWarehouse: target,
-      kodeSku: kodeSku,
-      namaBarang: String(stock.Nama_Barang || ''),
-      qty: qty,
-      sourceNow: available,
-      sourceAfter: available - qty,
-      targetNow: 0,
-      file: transferFile
-    });
+    state.transferSubmitting = true;
+    try {
+      openTransferConfirm({
+        targetWarehouse: target,
+        kodeSku: kodeSku,
+        namaBarang: String(stock.Nama_Barang || ''),
+        qty: qty,
+        sourceNow: available,
+        sourceAktif: availableAktif,
+        sourceKarantina: availableKarantina,
+        sourceAfter: available - qty,
+        targetNow: 0,
+        file: transferFile
+      });
+    } finally {
+      // Modal konfirmasi mengelola proses async sendiri; flag ini hanya mencegah double-open klik cepat.
+      state.transferSubmitting = false;
+    }
   }
 
   /* ------------------------------------------------------------------------
@@ -929,9 +988,9 @@
     var warehouse = String(WMS.warehouseCode || '');
 
     ui.confirm({
-      eyebrow: 'Inventory · Rekonsiliasi',
+      eyebrow: 'Inventory - Rekonsiliasi',
       title: 'Rekonsiliasi Stok',
-      subtitle: warehouse + ' · rebuild dari log sumber',
+      subtitle: warehouse + ' - rebuild dari log sumber',
       size: 'sm',
       body:
         '<div class="confirm-panel confirm-panel--warning">' +
@@ -992,7 +1051,7 @@
       countLabel: 'mutasi',
       onFilter: function (criteria) {
         state.kartuCriteria = criteria;
-        state.kartuVisibleLimit = ui.TABLE_PAGE_SIZE;
+        state.kartuPage = 1;
         renderKartu();
       }
     });
@@ -1018,12 +1077,19 @@
       });
     }
 
-    var kartuBody = root.querySelector('#kartu-body');
-    if (kartuBody) {
-      kartuBody.addEventListener('click', function (event) {
-        var moreButton = event.target.closest ? event.target.closest('[data-show-more]') : null;
-        if (!moreButton) return;
-        state.kartuVisibleLimit += ui.TABLE_PAGE_SIZE;
+    var kartuPagination = root.querySelector('#kartu-pagination');
+    if (kartuPagination) {
+      kartuPagination.addEventListener('click', function (event) {
+        var pageButton = event.target.closest ? event.target.closest('[data-kartu-page]') : null;
+        if (!pageButton || pageButton.disabled) return;
+        state.kartuPage = Math.max(1, parseInt(pageButton.getAttribute('data-kartu-page'), 10) || 1);
+        renderKartu();
+      });
+      kartuPagination.addEventListener('change', function (event) {
+        var sizeSelect = event.target.closest ? event.target.closest('#kartu-page-size') : null;
+        if (!sizeSelect) return;
+        state.kartuPageSize = Math.max(1, parseInt(sizeSelect.value, 10) || 25);
+        state.kartuPage = 1;
         renderKartu();
       });
     }
@@ -1036,14 +1102,26 @@
 
     var kartuSelect = root.querySelector('#kartu-sku');
     if (kartuSelect) {
-      kartuSelect.addEventListener('change', function () { loadKartu({ silent: false }); });
+      kartuSelect.addEventListener('change', function () {
+        state.kartuPage = 1;
+        loadKartu({ silent: false });
+      });
+    }
+
+    var kartuTypeFilter = root.querySelector('#kartu-type-filter');
+    if (kartuTypeFilter) {
+      kartuTypeFilter.addEventListener('change', function () {
+        state.kartuType = String(kartuTypeFilter.value || '').toUpperCase();
+        state.kartuPage = 1;
+        renderKartu();
+      });
     }
 
     var kartuMonthFilter = root.querySelector('#kartu-month-filter');
     if (kartuMonthFilter) {
       kartuMonthFilter.addEventListener('change', function () {
         state.kartuMonth = String(kartuMonthFilter.value || '');
-        state.kartuVisibleLimit = ui.TABLE_PAGE_SIZE;
+        state.kartuPage = 1;
         loadKartu({ silent: true });
       });
     }
@@ -1069,7 +1147,7 @@
   WMS.registerModule({
     id: 'inventory',
     label: 'Inventory & Transfer',
-    eyebrow: 'Modul 3 · Persediaan',
+    eyebrow: 'Modul 3 - Persediaan',
     title: 'Inventory & Transfer',
     mount: mount,
     refresh: function () {
