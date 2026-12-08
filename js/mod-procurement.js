@@ -110,6 +110,11 @@
     return !!(WMS.auth && typeof WMS.auth.isSupervisor === 'function' && WMS.auth.isSupervisor());
   }
 
+  function canCancelProcurement() {
+    var role = String(WMS.auth && typeof WMS.auth.getRole === 'function' ? WMS.auth.getRole() : '').toUpperCase();
+    return role === 'HOD' || role === 'SPV';
+  }
+
   function rupiah(value) {
     return 'Rp ' + ui.formatNumber(Math.round(ui.num(value)));
   }
@@ -297,6 +302,7 @@
             '<option value="PENDING_APPROVAL">Menunggu approval</option>' +
             '<option value="APPROVED">Disetujui</option>' +
             '<option value="REJECTED">Ditolak</option>' +
+            '<option value="CANCELLED">Dibatalkan (Cancelled)</option>' +
           '</select>' +
           '<select id="procurement-month-filter" class="select select--sm" aria-label="Filter bulan pengajuan">' +
             ui.monthOptionsHtml(monthSeedItems().concat(state.items), procurementMonthDate, activeMonth, 36) +
@@ -367,6 +373,10 @@
 
     if (status === 'APPROVED') {
       actions.push('<button type="button" class="btn btn--primary btn--sm" data-print="' + ui.esc(noSurat) + '">Cetak / Simpan PDF</button>');
+    }
+
+    if ((status === 'PENDING_APPROVAL' || status === 'APPROVED') && canCancelProcurement()) {
+      actions.push('<button type="button" class="btn btn--danger btn--sm" data-cancel="' + ui.esc(noSurat) + '">Cancel</button>');
     }
 
     return '<div class="btn-row" style="justify-content:flex-end">' + actions.join('') + '</div>';
@@ -659,6 +669,53 @@
 
         await load({ silent: true });
         if (approving) await refreshInboundData();
+        return true;
+      }
+    });
+  }
+
+  function openCancel(doc) {
+    var body = documentSummary(doc) +
+      '<div class="confirm-panel confirm-panel--danger">' +
+        ui.ICONS.alert +
+        '<span>Dokumen akan dibatalkan (<strong>CANCELLED</strong>). Antrean <strong>Inbound pending</strong> yang terhubung juga akan otomatis dibatalkan. Stok/Kartu Stok tidak diubah.</span>' +
+      '</div>' +
+      '<div class="form-field" style="margin-top:12px">' +
+        '<label class="form-label" for="proc-cancel-reason">Alasan Pembatalan <span style="color:#dc2626">*</span></label>' +
+        '<textarea class="input" id="proc-cancel-reason" rows="3" placeholder="Contoh: PO dibatalkan supplier / duplikat / salah input" required></textarea>' +
+      '</div>';
+
+    ui.confirm({
+      eyebrow: 'Pengajuan Order � Cancel',
+      title: 'Batalkan Pengajuan',
+      subtitle: doc.noSurat,
+      size: 'lg',
+      body: body,
+      confirmLabel: 'Batalkan Pengajuan',
+      cancelLabel: 'Kembali',
+      confirmClass: 'btn--danger',
+      busyLabel: 'Membatalkan�?�',
+      onConfirm: async function (modal) {
+        var reasonEl = modal && modal.querySelector ? modal.querySelector('#proc-cancel-reason') : null;
+        var alasan = String(reasonEl && reasonEl.value || '').trim();
+        if (!alasan) {
+          var err = modal && modal.querySelector ? modal.querySelector('[data-confirm-error]') : null;
+          if (err) { err.textContent = 'Alasan pembatalan wajib diisi.'; err.hidden = false; }
+          return false;
+        }
+        var result = await WMS.api.request('PROCUREMENT_CANCEL', {
+          noSurat: doc.noSurat,
+          alasan: alasan
+        });
+        if (WMS.touch) WMS.touch('inbound');
+        ui.toast(
+          'Pengajuan ' + doc.noSurat + ' dibatalkan.' +
+            (result && result.inboundCancelledCount ? ' ' + result.inboundCancelledCount + ' antrean inbound pending ikut dibatalkan.' : ''),
+          'warning',
+          'Pengajuan dibatalkan'
+        );
+        await load({ silent: true });
+        await refreshInboundData();
         return true;
       }
     });
@@ -1441,6 +1498,13 @@
     if (rejectBtn) {
       var rejectDoc = findDoc(rejectBtn.getAttribute('data-reject'));
       if (rejectDoc) openDecision(rejectDoc, 'REJECTED');
+      return;
+    }
+
+    var cancelBtn = target.closest ? target.closest('[data-cancel]') : null;
+    if (cancelBtn) {
+      var cancelDoc = findDoc(cancelBtn.getAttribute('data-cancel'));
+      if (cancelDoc) openCancel(cancelDoc);
       return;
     }
 

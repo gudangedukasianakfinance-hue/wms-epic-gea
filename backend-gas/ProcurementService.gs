@@ -532,6 +532,166 @@ function approveProcurement(ctx) {
   }
 }
 
+/**
+ * Membatalkan dokumen pengajuan (HOD/SPV saja) dan membatalkan antrean
+ * Inbound_Log pending yang masih terhubung.
+ *
+ * @param {Object} context Context route.
+ * @return {Object} Ringkasan pembatalan.
+ */
+function cancelProcurement(context) {
+  const warehouse = resolveWarehouse_(context);
+  const role = normalizeText_(context && context.session && context.session.role).toUpperCase();
+  if (role !== 'HOD' && role !== 'SPV') {
+    throw createAppError(403, 'Akses ditolak: hanya role HOD atau SPV yang dapat membatalkan pengajuan.');
+  }
+
+  const payload = (context && context.payload && typeof context.payload === 'object')
+    ? context.payload
+    : ((context && context.params && typeof context.params === 'object') ? context.params : {});
+  const noSurat = normalizeText_(payload.noSurat || payload.No_Surat || getOptionalParam_(context, 'noSurat'));
+  const idPengajuan = normalizeText_(payload.idPengajuan || payload.ID_Pengajuan || getOptionalParam_(context, 'idPengajuan'));
+  const reason = normalizeText_(payload.alasan || payload.reason || payload.keterangan || getOptionalParam_(context, 'alasan'));
+
+  if (!noSurat && !idPengajuan) {
+    throw createAppError(400, 'No_Surat atau ID_Pengajuan wajib diisi.');
+  }
+  if (!reason) {
+    throw createAppError(400, 'Alasan pembatalan wajib diisi.');
+  }
+
+  const pic = getSessionPic_(context);
+  const lock = LockService.getScriptLock();
+
+  try {
+    if (!lock.tryLock(15000)) {
+      throw createAppError(409, 'Proses pembatalan pengajuan sedang berjalan. Coba lagi beberapa saat lagi.');
+    }
+
+    const spreadsheet = getWarehouseSpreadsheet_(warehouse);
+    ensureProcurementSheet(spreadsheet);
+    const records = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.PENGAJUAN_ORDER);
+    const targetNo = noSurat.toUpperCase();
+    const targetId = idPengajuan.toUpperCase();
+
+    const rows = records.rows.filter(function (row) {
+      const record = row.record || {};
+      const rowNo = normalizeText_(record.No_Surat).toUpperCase();
+      const rowId = normalizeText_(record.ID_Pengajuan).toUpperCase();
+      return (targetNo && rowNo === targetNo) || (targetId && rowId === targetId);
+    });
+
+    if (!rows.length) {
+      throw createAppError(404, 'Dokumen pengajuan tidak ditemukan.');
+    }
+
+    const currentStatus = normalizeText_(rows[0].record.Status_Pengajuan).toUpperCase();
+    if (currentStatus === 'CANCELLED' || currentStatus === 'CANCELED' || currentStatus === 'BATAL') {
+      throw createAppError(400, 'Pengajuan ini sudah dibatalkan.');
+    }
+    if (currentStatus === 'REJECTED') {
+      throw createAppError(400, 'Pengajuan yang sudah ditolak tidak dapat dibatalkan.');
+    }
+    if (currentStatus !== 'PENDING_APPROVAL' && currentStatus !== 'PENDING' && currentStatus !== 'APPROVED') {
+      throw createAppError(400, 'Status pengajuan tidak dapat dibatalkan: ' + (currentStatus || '-'));
+    }
+
+    const references = { no: {}, ids: {} };
+    const skuSet = {};
+    rows.forEach(function (row) {
+      const record = row.record || {};
+      const rowNo = normalizeText_(record.No_Surat).toUpperCase();
+      const rowId = normalizeText_(record.ID_Pengajuan).toUpperCase();
+      const sku = normalizeText_(record.Kode_SKU).toUpperCase();
+      if (rowNo) references.no[rowNo] = true;
+      if (rowId) references.ids[rowId] = true;
+      if (sku) skuSet[sku] = true;
+    });
+
+    const inbound = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.INBOUND_LOG);
+    const pendingInboundStatuses = { 'PENDING': true, 'PENDING_PUTAWAY': true };
+    const matchedInboundRows = inbound.rows.filter(function (row) {
+      const record = row.record || {};
+      const noPoSj = normalizeText_(record.No_PO_SJ).toUpperCase();
+      const keterangan = normalizeText_(record.Keterangan);
+      const sku = normalizeText_(record.Kode_SKU).toUpperCase();
+      const referenceMatched = (noPoSj && (references.no[noPoSj] === true || references.ids[noPoSj] === true)) ||
+        (keterangan !== '' && procurementReferenceMatches_(keterangan, references));
+      if (!referenceMatched) return false;
+      if (Object.keys(skuSet).length && sku && !skuSet[sku]) return false;
+      return true;
+    });
+
+    const blocked = matchedInboundRows.filter(function (row) {
+      const status = normalizeText_(row.record.Status_Inbound).toUpperCase();
+      return status && !pendingInboundStatuses[status] && status !== 'CANCELLED' && status !== 'CANCELED' && status !== 'BATAL';
+    });
+
+    if (blocked.length) {
+      const blockedStatus = normalizeText_(blocked[0].record.Status_Inbound).toUpperCase() || '-';
+      throw createAppError(
+        409,
+        'Pengajuan tidak dapat dibatalkan karena barang sudah diterima/diproses di Inbound (status: ' + blockedStatus + ').'
+      );
+    }
+
+    const timestamp = currentTimestamp_();
+    const cancelNote = '[CANCELLED oleh ' + pic + ' (' + role + ') ' + timestamp + ': ' + reason + ']';
+
+    // Update Inbound_Log pending terkait saja (tanpa sentuh Stok/Kartu_Stok).
+    const inboundRowsToUpdate = [];
+    const inboundValuesToUpdate = [];
+    matchedInboundRows.forEach(function (row) {
+      const status = normalizeText_(row.record.Status_Inbound).toUpperCase();
+      if (status === 'CANCELLED' || status === 'CANCELED' || status === 'BATAL') return;
+      if (status && !pendingInboundStatuses[status]) return;
+
+      const values = inbound.headers.map(function (header) {
+        if (header === 'Status_Inbound') return 'CANCELLED';
+        if (header === 'Keterangan' && Object.prototype.hasOwnProperty.call(inbound.headerIndex, 'Keterangan')) {
+          const old = normalizeText_(row.record.Keterangan);
+          return old ? (old + ' ' + cancelNote) : cancelNote;
+        }
+        return row.record[header] === undefined ? '' : row.record[header];
+      });
+      inboundRowsToUpdate.push(row);
+      inboundValuesToUpdate.push(values);
+    });
+
+    if (inboundRowsToUpdate.length) {
+      writeProcurementRowsByNumber_(inbound, inboundRowsToUpdate, inboundValuesToUpdate);
+    }
+
+    // Update Pengajuan_Order.
+    const procurementValues = rows.map(function (row) {
+      return records.headers.map(function (header) {
+        if (header === 'Status_Pengajuan') return 'CANCELLED';
+        if (header === 'Approved_By') return pic;
+        if (header === 'Keterangan') {
+          const old = normalizeText_(row.record.Keterangan);
+          return old ? (old + ' ' + cancelNote) : cancelNote;
+        }
+        return row.record[header] === undefined ? '' : row.record[header];
+      });
+    });
+    writeProcurementRowsByNumber_(records, rows, procurementValues);
+
+    return {
+      warehouse: warehouse,
+      noSurat: normalizeText_(rows[0].record.No_Surat) || noSurat || idPengajuan,
+      statusPengajuan: 'CANCELLED',
+      cancelledBy: pic,
+      role: role,
+      reason: reason,
+      updatedCount: rows.length,
+      inboundCancelledCount: inboundRowsToUpdate.length
+    };
+  } finally {
+    try { SpreadsheetApp.flush(); } catch (e) {}
+    try { if (lock && typeof lock.releaseLock === 'function') lock.releaseLock(); } catch (e) {}
+  }
+}
+
 /** Batch write blok baris kontigu untuk status approval dokumen. */
 function writeProcurementRowsByNumber_(records, rows, values) {
   if (!rows.length) return;
@@ -1063,5 +1223,6 @@ const ProcurementService = {
   ensureProcurementSheet: ensureProcurementSheet,
   getProcurementList: getProcurementList,
   createProcurement: createProcurement,
-  approveProcurement: approveProcurement
+  approveProcurement: approveProcurement,
+  cancelProcurement: cancelProcurement
 };

@@ -305,6 +305,7 @@
       var karantina = safeNum(data.Qty_Karantina);
       var isPending = status === 'PENDING_PUTAWAY';
       var isReceived = status === 'RECEIVED';
+      var isCancelled = status === 'CANCELLED' || status === 'CANCELED' || status === 'BATAL';
       var isCompleted = false;
       try { isCompleted = isCompletedInbound(data); } catch (ignore) { isCompleted = false; }
       var deltaSummary = null;
@@ -324,7 +325,8 @@
             (isReceived ? 'QC &amp; Putaway' : 'Alokasikan Rak') +
           '</button>'
         : (isCompleted ? '<span class="muted" style="font-size:11.5px">Selesai</span>'
-          : '<span class="muted">—</span>');
+          : (isCancelled ? '<span class="muted" style="font-size:11.5px">Dibatalkan</span>'
+          : '<span class="muted">-</span>'));
 
       var cellStack = function (primary, secondary) {
         try { return ui.cellStack(primary == null ? '' : primary, secondary == null ? '' : secondary); }
@@ -335,13 +337,14 @@
       };
       var statusBadges = [];
       if (isReceived) statusBadges.push('Area QC / Belum Putaway');
+      if (isCancelled) statusBadges.push('Pengajuan/PO dibatalkan');
       if (isCompleted && deltaSummary) {
         if (deltaSummary.rijek > 0) statusBadges.push('Rijek: ' + formatQty(deltaSummary.rijek));
         if (deltaSummary.lebih > 0) statusBadges.push('Lebih Supplier: ' + formatQty(deltaSummary.lebih));
         if (deltaSummary.kurang > 0) statusBadges.push('Kurang PO: ' + formatQty(deltaSummary.kurang));
       }
       var badge = '';
-      try { badge = ui.badge(status); } catch (ignore) { badge = safeEsc(status || '—'); }
+      try { badge = isCancelled ? '<span class="badge badge--danger">Dibatalkan</span>' : ui.badge(status); } catch (ignore) { badge = safeEsc(isCancelled ? 'Dibatalkan' : (status || '-')); }
       var statusCell = badge + (statusBadges.length
         ? '<div class="muted" style="font-size:10.5px;line-height:1.35;margin-top:3px">' +
             statusBadges.map(function (text) { return safeEsc(text); }).join('<br>') +

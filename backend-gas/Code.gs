@@ -1048,3 +1048,13 @@ registerRoute('PROCUREMENT_APPROVE', {
     return ProcurementService.approveProcurement(context);
   }
 });
+
+registerRoute('PROCUREMENT_CANCEL', {
+  method: 'POST',
+  requiredRole: 'SUPERVISOR',
+  requireWarehouse: true,
+  successMessage: 'Pengajuan berhasil dibatalkan.',
+  handler: function (context) {
+    return ProcurementService.cancelProcurement(context);
+  }
+});
