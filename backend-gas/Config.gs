@@ -977,6 +977,108 @@ function generateSequenceId_(recordsOrList, idHeader, prefix) {
 }
 
 /**
+ * Normalisasi tanggal Kartu_Stok ke format kanonik seragam.
+ * - Date / serial Spreadsheet / ISO / DD-MM-YYYY / DD/MM/YYYY / nama bulan
+ *   Indonesia-Inggris -> yyyy-MM-dd HH:mm:ss (WITA) bila ada komponen jam,
+ *   atau yyyy-MM-dd bila hanya tanggal.
+ * - Nilai kosong/tidak dikenali -> fallback (default currentTimestamp_()).
+ *
+ * @param {*} value Nilai tanggal mentah.
+ * @param {*} [fallback] Nilai fallback saat kosong/tidak dikenali.
+ * @return {string} Tanggal kanonik.
+ */
+function normalizeKartuStokTanggal_(value, fallback) {
+  const hasFallback = arguments.length > 1;
+  const fallbackText = normalizeText_(fallback);
+  const fallbackValue = hasFallback ? fallbackText : currentTimestamp_();
+
+  if (value instanceof Date && !isNaN(value.getTime())) {
+    const hasTime = value.getHours() !== 0 || value.getMinutes() !== 0 || value.getSeconds() !== 0;
+    return Utilities.formatDate(value, CONFIG.TIMEZONE, hasTime ? 'yyyy-MM-dd HH:mm:ss' : 'yyyy-MM-dd');
+  }
+
+  if (typeof value === 'number' && isFinite(value)) {
+    // Serial Spreadsheet: bagian pecahan menunjukkan jam.
+    const ms = Math.round((value - 25569) * 86400 * 1000);
+    const date = new Date(ms);
+    if (isNaN(date.getTime())) return fallbackValue;
+    const fraction = Math.abs(value % 1);
+    const hasTime = fraction > 0.0000001;
+    return Utilities.formatDate(date, CONFIG.TIMEZONE, hasTime ? 'yyyy-MM-dd HH:mm:ss' : 'yyyy-MM-dd');
+  }
+
+  const text = normalizeText_(value);
+  if (!text) return fallbackValue;
+
+  let match = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/);
+  if (match) {
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return fallbackValue;
+    const date = match[1] + '-' + pad2_(month) + '-' + pad2_(day);
+    if (match[4] === undefined) return date;
+    return date + ' ' + pad2_(Number(match[4])) + ':' + pad2_(Number(match[5])) + ':' + pad2_(Number(match[6] || 0));
+  }
+
+  match = text.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/);
+  if (match) {
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return fallbackValue;
+    const date = match[1] + '-' + pad2_(month) + '-' + pad2_(day);
+    if (match[4] === undefined) return date;
+    return date + ' ' + pad2_(Number(match[4])) + ':' + pad2_(Number(match[5])) + ':' + pad2_(Number(match[6] || 0));
+  }
+
+  match = text.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/);
+  if (match) {
+    const month = Number(match[2]);
+    const day = Number(match[1]);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return fallbackValue;
+    const date = match[3] + '-' + pad2_(month) + '-' + pad2_(day);
+    if (match[4] === undefined) return date;
+    return date + ' ' + pad2_(Number(match[4])) + ':' + pad2_(Number(match[5])) + ':' + pad2_(Number(match[6] || 0));
+  }
+
+  // Nama bulan: "8 Desember 2026", "1 Des 2026 14:30:00", "Desember 2026".
+  match = text.match(/^(\d{1,2})\s+([A-Za-z]+)\.?,?\s+(\d{4})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/);
+  if (match) {
+    const month = monthNumberFromName_(match[2]);
+    const day = Number(match[1]);
+    if (!month || day < 1 || day > 31) return fallbackValue;
+    const date = match[3] + '-' + pad2_(month) + '-' + pad2_(day);
+    if (match[4] === undefined) return date;
+    return date + ' ' + pad2_(Number(match[4])) + ':' + pad2_(Number(match[5])) + ':' + pad2_(Number(match[6] || 0));
+  }
+
+  match = text.match(/^([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/);
+  if (match) {
+    const month = monthNumberFromName_(match[1]);
+    const day = Number(match[2]);
+    if (!month || day < 1 || day > 31) return fallbackValue;
+    const date = match[3] + '-' + pad2_(month) + '-' + pad2_(day);
+    if (match[4] === undefined) return date;
+    return date + ' ' + pad2_(Number(match[4])) + ':' + pad2_(Number(match[5])) + ':' + pad2_(Number(match[6] || 0));
+  }
+
+  match = text.match(/^([A-Za-z]+)\.?\s+(\d{4})$/);
+  if (match) {
+    const month = monthNumberFromName_(match[1]);
+    if (!month) return fallbackValue;
+    return match[2] + '-' + pad2_(month) + '-01';
+  }
+
+  const parsed = new Date(text);
+  if (!isNaN(parsed.getTime())) {
+    const hasTime = /(\d{1,2}):(\d{2})/.test(text);
+    return Utilities.formatDate(parsed, CONFIG.TIMEZONE, hasTime ? 'yyyy-MM-dd HH:mm:ss' : 'yyyy-MM-dd');
+  }
+
+  // Nilai tidak dikenali: pertahankan agar audit trail tidak hilang.
+  return text;
+}
+
+/**
  * Menambahkan baris audit trail pada Kartu_Stok.
  *
  * @param {string} warehouseCode Kode gudang EPIC/GEA.
@@ -995,7 +1097,7 @@ function appendKartuStok_(warehouseCode, entry) {
   const idMutasi = generateSequenceId_(records, 'ID_Mutasi', 'MUT');
   // Tanggal sumber transaksi dipertahankan bila tersedia. Hanya mutasi tanpa
   // tanggal (misalnya pemanggilan lama) yang memakai timestamp saat ini.
-  const tanggal = normalizeText_(entry.tanggal) || currentTimestamp_();
+  const tanggal = normalizeKartuStokTanggal_(entry.tanggal, currentTimestamp_());
 
   const record = {
     ID_Mutasi: idMutasi,

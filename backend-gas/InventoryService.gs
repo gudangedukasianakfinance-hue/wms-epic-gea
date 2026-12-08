@@ -719,8 +719,8 @@ function rebuildInventoryForWarehouse_(warehouse) {
 
     const common = {
       // Tanggal kosong tidak boleh menghasilkan baris yang tidak akan lolos
-      // filter bulan di Kartu Stok.
-      Tanggal: normalizeText_(record.Tanggal) || timestamp,
+      // filter bulan di Kartu Stok. Format juga diseragamkan.
+      Tanggal: normalizeKartuStokTanggal_(record.Tanggal, timestamp),
       Kode_SKU: sku,
       Referensi_ID: id,
       PIC: normalizeText_(record.PIC) || 'System'
@@ -789,7 +789,7 @@ function rebuildInventoryForWarehouse_(warehouse) {
     if (!(qtyKeluar > 0)) return;
 
     mutations.push({
-      Tanggal: normalizeText_(record.Tanggal_Pick) || normalizeText_(record.Tanggal_Dispatch) || normalizeText_(record.Tanggal),
+      Tanggal: normalizeKartuStokTanggal_(record.Tanggal_Pick || record.Tanggal_Dispatch || record.Tanggal, timestamp),
       Kode_SKU: sku,
       Referensi_ID: id,
       Jenis_Transaksi: 'OUTBOUND',
@@ -824,7 +824,7 @@ function rebuildInventoryForWarehouse_(warehouse) {
     seenManual[dedupeKey] = true;
 
     mutations.push({
-      Tanggal: normalizeText_(record.Tgl_Adjustment) || normalizeText_(record.Tanggal_SO),
+      Tanggal: normalizeKartuStokTanggal_(record.Tgl_Adjustment || record.Tanggal_SO, timestamp),
       Kode_SKU: sku,
       Referensi_ID: id,
       Jenis_Transaksi: jenis,
@@ -865,7 +865,7 @@ function rebuildInventoryForWarehouse_(warehouse) {
     seenManual[dedupeKey] = true;
 
     mutations.push({
-      Tanggal: normalizeText_(record.Tanggal),
+      Tanggal: normalizeKartuStokTanggal_(record.Tanggal, timestamp),
       Kode_SKU: sku,
       Referensi_ID: id,
       Jenis_Transaksi: jenis,
@@ -891,7 +891,7 @@ function rebuildInventoryForWarehouse_(warehouse) {
     seenManual[dedupeKey] = true;
 
     mutations.push({
-      Tanggal: normalizeText_(record.Tanggal),
+      Tanggal: normalizeKartuStokTanggal_(record.Tanggal, timestamp),
       Kode_SKU: sku,
       Referensi_ID: referensi,
       Jenis_Transaksi: jenis,
@@ -1214,6 +1214,8 @@ function getStockCard(ctx) {
         })
       : row.record;
     const item = enrichKartuStokRow_(source, lookup);
+    // Normalisasi tampilan agar data historis campuran tetap seragam di UI.
+    item.Tanggal = normalizeKartuStokTanggal_(item.Tanggal, '');
     if (row.virtual) item.isVirtual = true;
     return item;
   });

@@ -90,15 +90,64 @@
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
   function parseDateParts(value) {
-    var match = String(value == null ? '' : value).match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/);
-    if (!match) return null;
-    return {
-      year: Number(match[1]),
-      month: Number(match[2]),
-      day: Number(match[3]),
-      hour: match[4] === undefined ? null : Number(match[4]),
-      minute: match[5] === undefined ? null : Number(match[5])
-    };
+    var text = String(value == null ? '' : value).trim();
+    if (!text) return null;
+
+    // YYYY-MM-DD / YYYY-MM-DD HH:mm:ss
+    var match = text.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+    if (match) {
+      return {
+        year: Number(match[1]),
+        month: Number(match[2]),
+        day: Number(match[3]),
+        hour: match[4] === undefined ? null : Number(match[4]),
+        minute: match[5] === undefined ? null : Number(match[5])
+      };
+    }
+
+    // DD/MM/YYYY atau DD-MM-YYYY
+    match = text.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+    if (match) {
+      return {
+        year: Number(match[3]),
+        month: Number(match[2]),
+        day: Number(match[1]),
+        hour: match[4] === undefined ? null : Number(match[4]),
+        minute: match[5] === undefined ? null : Number(match[5])
+      };
+    }
+
+    // Nama bulan: "8 Desember 2026 14:30:00" / "1 Des 2026"
+    match = text.match(/^(\d{1,2})\s+([A-Za-z]+)\.?,?\s+(\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+    if (match) {
+      var monthByName = monthNumberFromName(match[2]);
+      if (monthByName) {
+        return {
+          year: Number(match[3]),
+          month: monthByName,
+          day: Number(match[1]),
+          hour: match[4] === undefined ? null : Number(match[4]),
+          minute: match[5] === undefined ? null : Number(match[5])
+        };
+      }
+    }
+
+    // "December 8, 2026"
+    match = text.match(/^([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+    if (match) {
+      var monthEn = monthNumberFromName(match[1]);
+      if (monthEn) {
+        return {
+          year: Number(match[3]),
+          month: monthEn,
+          day: Number(match[2]),
+          hour: match[4] === undefined ? null : Number(match[4]),
+          minute: match[5] === undefined ? null : Number(match[5])
+        };
+      }
+    }
+
+    return null;
   }
 
   function formatDate(value) {

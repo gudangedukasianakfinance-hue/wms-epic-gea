@@ -1173,7 +1173,7 @@ function syncCompletedPutawayFromSheet(dbId, userEmail, options) {
       } else {
         const kartuRecord = {
           ID_Mutasi: nextMutasiId_(),
-          Tanggal: normalizeText_(row[1]) || timestamp,
+          Tanggal: normalizeKartuStokTanggal_(row[1], timestamp),
           Kode_SKU: normalizeText_(sku),
           Referensi_ID: normalizeText_(idInbound),
           Jenis_Transaksi: 'INBOUND',
@@ -1319,7 +1319,7 @@ function syncCompletedPutawayFromSheet(dbId, userEmail, options) {
         // Tulis baris KARANTINA ke Kartu_Stok
         const kartuRecord = {
           ID_Mutasi: nextMutasiId_(),
-          Tanggal: normalizeText_(row[1]) || timestamp,
+          Tanggal: normalizeKartuStokTanggal_(row[1], timestamp),
           Kode_SKU: sku,
           Referensi_ID: normalizeText_(idInbound),
           Jenis_Transaksi: 'KARANTINA',

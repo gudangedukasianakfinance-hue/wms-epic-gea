@@ -1337,7 +1337,7 @@ function applyOutboundPickStockDeduction_(spreadsheet, record, qty, options) {
   for (let i = 1; i <= headers.length; i++) {
     const h = headers[i - 1];
     if (h === 'ID_Mutasi') rowValues[i - 1] = mutationId;
-    else if (h === 'Tanggal') rowValues[i - 1] = timestamp;
+    else if (h === 'Tanggal') rowValues[i - 1] = normalizeKartuStokTanggal_(timestamp, currentTimestamp_());
     else if (h === 'Kode_SKU') rowValues[i - 1] = sku;
     else if (h === 'Referensi_ID') rowValues[i - 1] = idOutbound;
     else if (h === 'Jenis_Transaksi') rowValues[i - 1] = 'OUTBOUND';
@@ -1566,7 +1566,7 @@ function createOutboundMutationIdFactory_(kartuRecords) {
 function buildOutboundMutationRow_(kartuRecords, idMutasi, timestamp, kodeSku, reference, jenis, saldoAwal, qtyMasuk, qtyKeluar, saldoAkhir, pic) {
   const record = {
     ID_Mutasi: idMutasi,
-    Tanggal: timestamp,
+    Tanggal: normalizeKartuStokTanggal_(timestamp, currentTimestamp_()),
     Kode_SKU: kodeSku,
     Referensi_ID: reference,
     Jenis_Transaksi: jenis,
