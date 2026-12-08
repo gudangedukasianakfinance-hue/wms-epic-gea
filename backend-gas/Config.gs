@@ -550,6 +550,51 @@ function resolveInboundReceivedQty_(record) {
 }
 
 /**
+ * Qty aktif kanonik yang masuk Stok_Aktif untuk satu baris inbound selesai.
+ * Dipakai identik oleh executePutaway, syncCompletedPutawayFromSheet, dan
+ * rebuildInventoryForWarehouse_ agar tidak ada drift qty.
+ *
+ * Aturan:
+ * - Jika ada keputusan QC eksplisit (tag [KURANG_SUPPLIER]/[LEBIH_SUPPLIER],
+ *   ada Qty_Karantina > 0, atau Qty_QC_Pass diisi dan berbeda dari Qty_RCV),
+ *   gunakan Qty_QC_Pass.
+ * - Jika Qty_QC_Pass kosong/0 dan belum ada keputusan selisih, fallback ke
+ *   max(0, Qty_RCV - Qty_Karantina).
+ * - Jika Qty_RCV kosong, fallback ke Qty_QC_Pass (data lama).
+ *
+ * @param {Object} record Baris Inbound_Log.
+ * @return {number} Qty aktif (>= 0).
+ */
+function resolveCanonicalInboundActiveQty_(record) {
+  const source = record || {};
+  const hasRcv = normalizeText_(source.Qty_RCV) !== '' || normalizeText_(source.Qty_Terima) !== '';
+  const qtyRcv = Math.max(0, toNumber_(
+    source.Qty_RCV !== undefined && normalizeText_(source.Qty_RCV) !== ''
+      ? source.Qty_RCV
+      : source.Qty_Terima
+  ));
+  const qtyKarantina = Math.max(0, toNumber_(source.Qty_Karantina));
+  const rawQc = source.Qty_QC_Pass;
+  const hasQcValue = rawQc !== undefined && rawQc !== null && normalizeText_(rawQc) !== '';
+  const qtyQcPass = Math.max(0, toNumber_(rawQc));
+  const ket = normalizeText_(source.Keterangan).toUpperCase();
+  const hasSelisihTag = ket.indexOf('[KURANG_SUPPLIER') !== -1 || ket.indexOf('[LEBIH_SUPPLIER') !== -1;
+
+  // Keputusan QC eksplisit: tag selisih atau ada karantina (termasuk partial/reject).
+  // Jika QC pass diisi tapi tidak ada bukti keputusan parsial, RCV-Karantina tetap
+  // menjadi sumber qty agar koreksi RCV (upsert) tidak terkunci oleh nilai QC lama.
+  const explicitQcDecision = hasSelisihTag || qtyKarantina > 0;
+  if (explicitQcDecision && hasQcValue) return qtyQcPass;
+
+  // Qty_QC_Pass > 0 dipakai saat RCV kosong (data lama/AppSheet) atau saat
+  // tidak ada RCV yang bisa jadi fallback.
+  if (hasQcValue && qtyQcPass > 0 && !hasRcv) return qtyQcPass;
+
+  if (hasRcv) return Math.max(0, qtyRcv - qtyKarantina);
+  return qtyQcPass;
+}
+
+/**
  * True bila nilai parameter opsional benar-benar dikirim caller.
  *
  * @param {*} value Nilai parameter.

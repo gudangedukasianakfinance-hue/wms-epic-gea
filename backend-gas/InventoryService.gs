@@ -206,6 +206,7 @@ function reconcileInventoryMaster_(entitas) {
 
     return reconcileInventoryMasterBody_(entitas);
   } finally {
+    try { SpreadsheetApp.flush(); } catch (error) {}
     try { lock.releaseLock(); } catch (error) {}
   }
 }
@@ -303,6 +304,27 @@ function reconcileInventoryMasterBody_(entitas) {
     return byDate || a.rowNumber - b.rowNumber;
   });
 
+  // Pass 1: tentukan keeper per kunci (Jenis|Ref|SKU) dengan prioritas Qty_Masuk > 0.
+  const dedupeKeeperByKey = {};
+  rows.forEach(function (row) {
+    const record = row.record;
+    const type = normalizeText_(record.Jenis_Transaksi).toUpperCase();
+    const ref = normalizeText_(record.Referensi_ID).toUpperCase();
+    if ((type !== 'KARANTINA' && type !== 'INBOUND') || !ref) return;
+    const skuKey = normalizeText_(record.Kode_SKU).toUpperCase();
+    const dedupeKey = type + '|' + ref + '|' + skuKey;
+    const qtyMasuk = Math.max(0, toNumber_(record.Qty_Masuk));
+    const current = dedupeKeeperByKey[dedupeKey];
+    if (!current) {
+      dedupeKeeperByKey[dedupeKey] = { rowNumber: row.rowNumber, qtyMasuk: qtyMasuk };
+      return;
+    }
+    // Prioritaskan baris bernilai Qty_Masuk > 0 di atas baris 0.
+    if (current.qtyMasuk <= 0 && qtyMasuk > 0) {
+      dedupeKeeperByKey[dedupeKey] = { rowNumber: row.rowNumber, qtyMasuk: qtyMasuk };
+    }
+  });
+
   rows.forEach(function (row) {
     const record = row.record;
     const type = normalizeText_(record.Jenis_Transaksi).toUpperCase();
@@ -310,14 +332,10 @@ function reconcileInventoryMasterBody_(entitas) {
 
     if ((type === 'KARANTINA' || type === 'INBOUND') && ref) {
       const skuKey = normalizeText_(record.Kode_SKU).toUpperCase();
-      const qtyMasuk = Math.max(0, toNumber_(record.Qty_Masuk));
-      // Sertakan Kode_SKU dan Qty_Masuk pada kunci deduplikasi. Dengan begitu:
-      //  - partial receipt (Referensi_ID sama, SKU/qty berbeda) tetap dipertahankan;
-      //  - baris placeholder Qty_Masuk = 0 tidak pernah menekan baris riil
-      //    Qty_Masuk > 0 karena kuncinya berbeda (prioritas baris qty > 0).
-      const dedupeKey = type + '|' + ref + '|' + skuKey + '|' + qtyMasuk;
+      const dedupeKey = type + '|' + ref + '|' + skuKey;
+      const keeper = dedupeKeeperByKey[dedupeKey];
 
-      if (seenReference[dedupeKey]) {
+      if (keeper && row.rowNumber !== keeper.rowNumber) {
         if (canWriteKartu) {
           // Dinonaktifkan, bukan dihapus: audit trail tetap ada tetapi tidak
           // dihitung sebagai transaksi INBOUND/KARANTINA ganda.
@@ -328,8 +346,6 @@ function reconcileInventoryMasterBody_(entitas) {
         }
         return;
       }
-
-      seenReference[dedupeKey] = true;
     }
 
     if (type === 'KARANTINA') {
@@ -614,6 +630,7 @@ function rebuildInventoryFromSourceLogs(targetEntitas) {
 
     return results.length === 1 ? results[0] : results;
   } finally {
+    try { SpreadsheetApp.flush(); } catch (error) {}
     // Dipanggil tanpa syarat: bila tryLock gagal pun tidak boleh ada sisa lock.
     try { lock.releaseLock(); } catch (error) {}
   }
@@ -703,12 +720,8 @@ function rebuildInventoryForWarehouse_(warehouse) {
     const qtyRcv = Math.max(0, resolveInboundReceivedQty_(record));
     const qtyKarantina = Math.max(0, toNumber_(record.Qty_Karantina));
     const rawQcPass = Math.max(0, toNumber_(record.Qty_QC_Pass));
-    // Konsisten dengan resolveInboundPutawayQty_: bila Qty_QC_Pass belum
-    // diisi (data lama/AppSheet), pakai sisa Qty_RCV setelah karantina agar
-    // baris berstatus selesai tetap menghasilkan INBOUND saat rebuild.
-    const qtyQcPass = rawQcPass > 0
-      ? rawQcPass
-      : Math.max(0, qtyRcv - qtyKarantina);
+    // Qty aktif kanonik (sama dengan executePutaway/sync) agar tidak ada drift.
+    const qtyQcPass = Math.max(0, resolveCanonicalInboundActiveQty_(record));
     const noPo = normalizeText_(record.No_PO_SJ);
 
     // Sertakan No_PO_SJ dan qty agar penerimaan bertahap (partial receipt)

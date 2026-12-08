@@ -321,7 +321,8 @@ function buildHarness(options) {
       getActiveSpreadsheet: function () {
         const keys = Object.keys(registry.spreadsheets);
         return keys.length ? registry.spreadsheets[keys[0]] : null;
-      }
+      },
+      flush: function () { registry.flushCalls = (registry.flushCalls || 0) + 1; }
     },
     LockService: {
       getScriptLock: function () {

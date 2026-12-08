@@ -183,7 +183,7 @@ test('rebuild tidak membuang partial receipt dengan ID_Inbound + SKU sama', func
   assert.equal(summary.totalInbound, 2);
 });
 
-test('reconcile tidak menandai INBOUND riil sebagai duplikat saat baris pertama qty 0', function () {
+test('reconcile memprioritaskan baris INBOUND Qty_Masuk > 0 di atas baris 0 untuk ID+SKU sama', function () {
   const ctx = setup({
     kartuRows: [
       kartuRow({ idMutasi: 'MUT-ZERO', referensi: 'IN-DUP', jenis: 'INBOUND', masuk: 0 }),
@@ -196,10 +196,10 @@ test('reconcile tidak menandai INBOUND riil sebagai duplikat saat baris pertama 
   const types = kartuDataRows(ctx.spreadsheet).map(function (row) {
     return String(row[KARTU_COL.jenis] || '').toUpperCase();
   });
-  assert.deepEqual(types, ['INBOUND', 'INBOUND'], 'baris qty 0 tidak boleh menekan baris qty > 0');
+  assert.deepEqual(types, ['DUPLICATE_INBOUND', 'INBOUND'], 'baris qty 0 harus kalah prioritas dari baris qty > 0');
 });
 
-test('reconcile mempertahankan INBOUND dengan Referensi_ID sama tetapi qty berbeda', function () {
+test('reconcile menandai baris kedua sebagai DUPLICATE_INBOUND untuk pasangan ID+SKU yang sama', function () {
   const ctx = setup({
     kartuRows: [
       kartuRow({ idMutasi: 'MUT-A', referensi: 'IN-PART', jenis: 'INBOUND', masuk: 5, saldoAkhir: 5 }),
@@ -210,7 +210,10 @@ test('reconcile mempertahankan INBOUND dengan Referensi_ID sama tetapi qty berbe
   ctx.harness.run('reconcileInventoryMaster_')('EPIC');
 
   const inbound = kartuRowsByType(ctx.spreadsheet, 'INBOUND');
-  assert.equal(inbound.length, 2, 'partial receipt dengan qty berbeda tidak dianggap duplikat');
+  const duplicate = kartuRowsByType(ctx.spreadsheet, 'DUPLICATE_INBOUND');
+  assert.equal(inbound.length, 1, 'hanya satu baris INBOUND aktif untuk ID+SKU sama');
+  assert.equal(duplicate.length, 1, 'baris kedua ditandai DUPLICATE_INBOUND');
+  assert.equal(Number(inbound[0][KARTU_COL.masuk]), 5);
 });
 
 test('normalizeMonthYYYYMM_ mengenali nama bulan Indonesia lengkap dan singkatan', function () {

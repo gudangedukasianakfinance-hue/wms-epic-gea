@@ -117,7 +117,7 @@ function resolveInboundPutawayOutcome_(record, options) {
       ? Math.max(0, toNumber_(opts.qtyQcPass))
       : (existingQcPass > 0 ? existingQcPass : Math.max(0, qtyRcv - existingKarantina));
   } else {
-    qtyQcPass = Math.max(0, resolveInboundPutawayQty_(source));
+    qtyQcPass = Math.max(0, resolveCanonicalInboundActiveQty_(source));
     qtyRijek = existingKarantina;
     qtyLebihSupplier = 0;
   }
@@ -814,6 +814,7 @@ function executePutaway(ctx) {
     upserted: needsInboundUpdate
   };
   } finally {
+    try { SpreadsheetApp.flush(); } catch (e) {}
     try { lock.releaseLock(); } catch (e) {}
   }
 }
@@ -935,9 +936,11 @@ function syncCompletedPutawayFromSheet(dbId, userEmail, options) {
       })
       .filter(function (index) { return index >= 0; })[0];
     const kartuLastRow = kartuSheet.getLastRow();
-    const existingInboundByRef = {};
+    const existingInboundByRefSku = {};
+    const duplicateInboundByRefSku = {};
     const kartuQtyIndex = kartuRecords.headerIndex.Qty_Masuk;
     const kartuSaldoIndex = kartuRecords.headerIndex.Saldo_Akhir;
+    const kartuSkuIndex = kartuRecords.headerIndex.Kode_SKU;
     const kartuDisplayValues = kartuLastRow > 1
       ? kartuSheet.getRange(2, 1, kartuLastRow - 1, kartuRecords.headers.length).getDisplayValues()
       : [];
@@ -946,17 +949,17 @@ function syncCompletedPutawayFromSheet(dbId, userEmail, options) {
       kartuDisplayValues.forEach(function (row, rowIndex) {
         const jenisIndex = kartuRecords.headerIndex.Jenis_Transaksi;
         const jenisKey = jenisIndex === undefined ? '' : normalizeText_(row[jenisIndex]).toUpperCase();
+        const rowSku = kartuSkuIndex === undefined ? '' : normalizeText_(row[kartuSkuIndex]).toUpperCase();
         const typedReferences = [];
 
-        if (referenceColumns.length && (jenisKey === 'INBOUND' || jenisKey === 'KARANTINA')) {
+        if (referenceColumns.length && (jenisKey === 'INBOUND' || jenisKey === 'KARANTINA' || jenisKey === 'DUPLICATE_INBOUND')) {
           referenceColumns.forEach(function (index) {
             const refValue = normalizeText_(row[index]).toUpperCase();
             if (refValue) typedReferences.push(refValue);
           });
         }
 
-        // Dedupe KARANTINA/INBOUND juga mengenali referensi pada kolom legacy
-        // (No_Ref, Keterangan, dll.), bukan hanya Referensi_ID kanonik.
+        // Dedupe KARANTINA/INBOUND juga mengenali referensi pada kolom legacy.
         typedReferences.forEach(function (refKey) {
           if (!recordedByType[jenisKey]) recordedByType[jenisKey] = new Set();
           recordedByType[jenisKey].add(refKey);
@@ -969,14 +972,23 @@ function syncCompletedPutawayFromSheet(dbId, userEmail, options) {
           const upper = value.toUpperCase();
           recordedRefs.add(upper);
 
+          const refSkuKey = upper + '|' + rowSku;
+
+          // Baris DUPLICATE_INBOUND tetap dianggap "sudah tercatat" agar sync
+          // tidak membuat baris INBOUND baru lagi.
+          if (jenisKey === 'DUPLICATE_INBOUND' && rowSku) {
+            duplicateInboundByRefSku[refSkuKey] = true;
+          }
+
           // Peta baris INBOUND eksisting dipakai untuk upsert Qty_RCV:
           // jangan menambah baris baru, cukup sesuaikan baris lama + delta.
-          if (jenisKey === 'INBOUND' && !existingInboundByRef[upper]) {
-            existingInboundByRef[upper] = {
+          if (jenisKey === 'INBOUND' && rowSku && !existingInboundByRefSku[refSkuKey]) {
+            existingInboundByRefSku[refSkuKey] = {
               rowNumber: rowIndex + 2,
               values: row.slice(),
               qty: kartuQtyIndex === undefined ? 0 : toNumber_(row[kartuQtyIndex]),
-              saldoAkhir: kartuSaldoIndex === undefined ? 0 : toNumber_(row[kartuSaldoIndex])
+              saldoAkhir: kartuSaldoIndex === undefined ? 0 : toNumber_(row[kartuSaldoIndex]),
+              sku: rowSku
             };
           }
 
@@ -1013,7 +1025,7 @@ function syncCompletedPutawayFromSheet(dbId, userEmail, options) {
     });
 
     const processedIds = [];
-    const processedBatchRefs = new Set();
+    const processedBatchRefSku = new Set();
     const timestamp = currentTimestamp_();
     const pic = normalizeText_(userEmail) || 'AppSheet Mobile';
     const newKartuRows = [];
@@ -1041,14 +1053,20 @@ function syncCompletedPutawayFromSheet(dbId, userEmail, options) {
       return id;
     }
 
+    // RECEIVED masih transit/QC (belum putaway final) sehingga tidak boleh
+    // otomatis menambah Stok_Aktif lewat sync.
+    const SYNC_ACTIVE_STATUSES = ['PUTAWAY_COMPLETED', 'QC_COMPLETED', 'COMPLETED'];
+
     inboundValues.forEach(function (row, index) {
-      if (COMPLETED_INBOUND_STATUSES.indexOf(normalizeText_(row[9]).toUpperCase()) === -1) return;
+      if (SYNC_ACTIVE_STATUSES.indexOf(normalizeText_(row[9]).toUpperCase()) === -1) return;
       const idInbound = normalizeText_(row[0]);
       if (!idInbound) return;
 
       const sku = normalizeText_(row[4]);
       const idKey = idInbound.toUpperCase();
-      if (!sku || processedBatchRefs.has(idKey)) return;
+      const skuKey = sku.toUpperCase();
+      const refSkuKey = idKey + '|' + skuKey;
+      if (!sku || processedBatchRefSku.has(refSkuKey)) return;
 
       // Qty_RCV menjadi sumber utama (termasuk saat diedit ulang). Untuk baris
       // INBOUND yang sudah ada, terapkan hanya selisihnya agar tidak dobel.
@@ -1093,11 +1111,16 @@ function syncCompletedPutawayFromSheet(dbId, userEmail, options) {
       }
 
       const hasFieldUpdates = Object.keys(inboundFieldUpdates).length > 0;
-      const existingInbound = existingInboundByRef[idKey] || null;
+      const existingInbound = existingInboundByRefSku[refSkuKey] || null;
+      const hasDuplicateInbound = duplicateInboundByRefSku[refSkuKey] === true;
       const deltaInbound = existingInbound ? qtyBaru - existingInbound.qty : qtyBaru;
 
-      processedBatchRefs.add(idKey);
+      processedBatchRefSku.add(refSkuKey);
+      // Jika pasangan ID+SKU sudah ditandai DUPLICATE_INBOUND oleh reconcile,
+      // jangan append baris INBOUND baru lagi.
+      if (!existingInbound && hasDuplicateInbound) return;
       if (!existingInbound && qtyBaru <= 0 && !hasFieldUpdates) return;
+      // No-op total: tidak tulis Kartu_Stok dan tidak ubah Stok_Gudang.
       if (existingInbound && deltaInbound === 0 && !hasFieldUpdates) return;
 
       // Untuk baris baru qty = qtyBaru; untuk upsert qty = delta yang
@@ -1227,7 +1250,7 @@ function syncCompletedPutawayFromSheet(dbId, userEmail, options) {
 
       inboundValues.forEach(function (row, index) {
         const status = normalizeText_(row[9]).toUpperCase(); // Status_Inbound
-        if (COMPLETED_INBOUND_STATUSES.indexOf(status) === -1) return;
+        if (SYNC_ACTIVE_STATUSES.indexOf(status) === -1) return;
         const idInbound = normalizeText_(row[0]);
         if (!idInbound) return;
         const qtyKarantina = Object.prototype.hasOwnProperty.call(quarantineOverrideByRef, idInbound.toUpperCase())
@@ -1280,7 +1303,7 @@ function syncCompletedPutawayFromSheet(dbId, userEmail, options) {
         const karantinaBaru = inboundValues.reduce(function (sum, inboundRow) {
           const statusInbound = normalizeText_(inboundRow[9]).toUpperCase();
           if (normalizeText_(inboundRow[4]).toUpperCase() !== sku.toUpperCase()) return sum;
-          if (COMPLETED_INBOUND_STATUSES.indexOf(statusInbound) === -1) return sum;
+          if (SYNC_ACTIVE_STATUSES.indexOf(statusInbound) === -1) return sum;
           const refKey = normalizeText_(inboundRow[0]).toUpperCase();
           const qtyRow = Object.prototype.hasOwnProperty.call(quarantineOverrideByRef, refKey)
             ? quarantineOverrideByRef[refKey]
@@ -1391,6 +1414,7 @@ function syncCompletedPutawayFromSheet(dbId, userEmail, options) {
       processedIds: processedIds
     };
   } finally {
+    try { SpreadsheetApp.flush(); } catch (e) {}
     try { if (lock.hasLock()) lock.releaseLock(); } catch (e) {}
   }
 }
