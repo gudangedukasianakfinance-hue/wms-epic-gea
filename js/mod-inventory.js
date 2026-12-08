@@ -492,9 +492,30 @@
     var select = panel && panel.querySelector('#kartu-month-filter');
     if (!select) return;
     select.innerHTML = ui.monthOptionsHtml(monthSeedItems().concat(state.kartuItems), kartuMonthDate, state.kartuMonth, 36);
+    ensureKartuAllMonthOption(select);
     var values = Array.prototype.map.call(select.options, function (option) { return option.value; });
     if (state.kartuMonth && values.indexOf(state.kartuMonth) === -1) state.kartuMonth = ui.currentMonthWita();
     select.value = state.kartuMonth;
+  }
+
+  /**
+   * Pastikan dropdown bulan Kartu Stok selalu punya opsi "Semua Bulan"
+   * (value="") agar user dapat melihat seluruh histori lintas bulan. Opsi ini
+   * biasanya sudah dibuat oleh ui.monthOptionsHtml; guard ini mencegah
+   * duplikasi sekaligus menjamin ketersediaannya.
+   *
+   * @param {HTMLSelectElement} select Dropdown filter bulan.
+   */
+  function ensureKartuAllMonthOption(select) {
+    if (!select) return;
+    var hasAll = Array.prototype.some.call(select.options, function (option) {
+      return String(option.value) === '';
+    });
+    if (hasAll) return;
+    var option = document.createElement('option');
+    option.value = '';
+    option.textContent = 'Semua Bulan';
+    select.insertBefore(option, select.firstChild);
   }
 
   /**

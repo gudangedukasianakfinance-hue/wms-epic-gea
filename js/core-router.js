@@ -153,6 +153,27 @@
     'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
   ];
 
+  // Peta nama bulan Indonesia/Inggris (lengkap & singkatan) ke nomor 1–12.
+  var MONTH_NAME_NUMBERS = {
+    januari: 1, jan: 1, january: 1,
+    februari: 2, feb: 2, pebruari: 2, peb: 2, february: 2,
+    maret: 3, mar: 3, march: 3,
+    april: 4, apr: 4,
+    mei: 5, may: 5,
+    juni: 6, jun: 6, june: 6,
+    juli: 7, jul: 7, july: 7,
+    agustus: 8, agu: 8, agt: 8, aug: 8, august: 8,
+    september: 9, sep: 9, sept: 9,
+    oktober: 10, okt: 10, oct: 10, october: 10,
+    november: 11, nov: 11,
+    desember: 12, des: 12, dec: 12, december: 12
+  };
+
+  function monthNumberFromName(name) {
+    var key = String(name == null ? '' : name).toLowerCase().replace(/\./g, '').trim();
+    return MONTH_NAME_NUMBERS[key] || 0;
+  }
+
   function pad2(value) {
     return String(value).padStart(2, '0');
   }
@@ -194,7 +215,9 @@
 
   /**
    * Normalisasi nilai tanggal menjadi bulan YYYY-MM.
-   * Mendukung objek Date, 'YYYY-MM-DD', 'DD/MM/YYYY', dan 'DD-MM-YYYY'.
+   * Mendukung objek Date, 'YYYY-MM-DD', 'DD/MM/YYYY', 'DD-MM-YYYY', serta nama
+   * bulan Indonesia/Inggris (mis. "1 Des 2026", "8 Desember 2026",
+   * "Desember 2026").
    *
    * @param {*} value Nilai tanggal.
    * @return {string} Bulan YYYY-MM, atau '' bila tidak valid.
@@ -220,6 +243,26 @@
     // DD/MM/YYYY atau DD-MM-YYYY (termasuk komponen waktu).
     match = text.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?:[ T].*)?$/);
     if (match) return monthFromParts(match[3], match[2]);
+
+    // Nama bulan Indonesia/Inggris: "1 Des 2026", "8 Agustus 2026",
+    // "Desember 2026", atau "December 8, 2026" (termasuk komponen waktu).
+    match = text.match(/^(\d{1,2})\s+([A-Za-z]+)\.?,?\s+(\d{4})(?:[ T].*)?$/);
+    if (match) {
+      var monthOne = monthNumberFromName(match[2]);
+      if (monthOne) return monthFromParts(match[3], monthOne);
+    }
+
+    match = text.match(/^([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})(?:[ T].*)?$/);
+    if (match) {
+      var monthTwo = monthNumberFromName(match[1]);
+      if (monthTwo) return monthFromParts(match[3], monthTwo);
+    }
+
+    match = text.match(/^([A-Za-z]+)\.?\s+(\d{4})(?:[ T].*)?$/);
+    if (match) {
+      var monthThree = monthNumberFromName(match[1]);
+      if (monthThree) return monthFromParts(match[2], monthThree);
+    }
 
     var parsed = new Date(text);
     if (!isNaN(parsed.getTime())) return monthFromParts(parsed.getFullYear(), parsed.getMonth() + 1);

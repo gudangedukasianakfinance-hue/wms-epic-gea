@@ -309,7 +309,13 @@ function reconcileInventoryMasterBody_(entitas) {
     const ref = normalizeText_(record.Referensi_ID).toUpperCase();
 
     if ((type === 'KARANTINA' || type === 'INBOUND') && ref) {
-      const dedupeKey = type + '|' + ref;
+      const skuKey = normalizeText_(record.Kode_SKU).toUpperCase();
+      const qtyMasuk = Math.max(0, toNumber_(record.Qty_Masuk));
+      // Sertakan Kode_SKU dan Qty_Masuk pada kunci deduplikasi. Dengan begitu:
+      //  - partial receipt (Referensi_ID sama, SKU/qty berbeda) tetap dipertahankan;
+      //  - baris placeholder Qty_Masuk = 0 tidak pernah menekan baris riil
+      //    Qty_Masuk > 0 karena kuncinya berbeda (prioritas baris qty > 0).
+      const dedupeKey = type + '|' + ref + '|' + skuKey + '|' + qtyMasuk;
 
       if (seenReference[dedupeKey]) {
         if (canWriteKartu) {
@@ -692,12 +698,29 @@ function rebuildInventoryForWarehouse_(warehouse) {
     const id = normalizeText_(record.ID_Inbound).trim();
     if (!id) return;
 
-    const dedupeKey = id + '|' + sku;
+    // Hitung qty lebih dulu agar kunci deduplikasi dapat membedakan
+    // partial receipt (ID + SKU sama, qty/No_PO berbeda).
+    const qtyRcv = Math.max(0, resolveInboundReceivedQty_(record));
+    const qtyKarantina = Math.max(0, toNumber_(record.Qty_Karantina));
+    const rawQcPass = Math.max(0, toNumber_(record.Qty_QC_Pass));
+    // Konsisten dengan resolveInboundPutawayQty_: bila Qty_QC_Pass belum
+    // diisi (data lama/AppSheet), pakai sisa Qty_RCV setelah karantina agar
+    // baris berstatus selesai tetap menghasilkan INBOUND saat rebuild.
+    const qtyQcPass = rawQcPass > 0
+      ? rawQcPass
+      : Math.max(0, qtyRcv - qtyKarantina);
+    const noPo = normalizeText_(record.No_PO_SJ);
+
+    // Sertakan No_PO_SJ dan qty agar penerimaan bertahap (partial receipt)
+    // tidak dianggap duplikat. Hanya baris yang benar-benar identik dibuang.
+    const dedupeKey = [id, sku, noPo, qtyRcv, qtyQcPass, qtyKarantina].join('|');
     if (seenInbound[dedupeKey]) return;
     seenInbound[dedupeKey] = true;
 
     const common = {
-      Tanggal: normalizeText_(record.Tanggal),
+      // Tanggal kosong tidak boleh menghasilkan baris yang tidak akan lolos
+      // filter bulan di Kartu Stok.
+      Tanggal: normalizeText_(record.Tanggal) || timestamp,
       Kode_SKU: sku,
       Referensi_ID: id,
       PIC: normalizeText_(record.PIC) || 'System'
@@ -706,22 +729,17 @@ function rebuildInventoryForWarehouse_(warehouse) {
     // Barang sudah tiba tetapi belum QC pass: seluruh Qty_RCV masih berada di
     // area QC/Belum Putaway sehingga hanya dicatat sebagai KARANTINA.
     if (incomingHold) {
-      const qtyHold = Math.max(0, resolveInboundReceivedQty_(record));
-
-      if (qtyHold > 0) {
+      if (qtyRcv > 0) {
         mutations.push(Object.assign({}, common, {
           Jenis_Transaksi: 'KARANTINA',
-          Qty_Masuk: qtyHold,
+          Qty_Masuk: qtyRcv,
           Qty_Keluar: 0
         }));
         summary.totalKarantina++;
-        quarantineBySku[sku] = (quarantineBySku[sku] || 0) + qtyHold;
+        quarantineBySku[sku] = (quarantineBySku[sku] || 0) + qtyRcv;
       }
       return;
     }
-
-    const qtyQcPass = Math.max(0, toNumber_(record.Qty_QC_Pass));
-    const qtyKarantina = Math.max(0, toNumber_(record.Qty_Karantina));
 
     if (qtyQcPass > 0) {
       mutations.push(Object.assign({}, common, {

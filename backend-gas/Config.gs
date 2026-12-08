@@ -730,9 +730,38 @@ function parseDateOnly_(value) {
 }
 
 /**
+ * Nomor bulan (1–12) dari nama bulan Indonesia/Inggris, lengkap maupun singkat.
+ * Contoh: "Januari"/"Jan"/"Januari", "Agustus"/"Agu"/"Agt", "Desember"/"Des".
+ *
+ * @param {*} name Nama bulan.
+ * @return {number} Nomor bulan 1–12, atau 0 bila tidak dikenali.
+ */
+function monthNumberFromName_(name) {
+  const key = normalizeText_(name).toLowerCase().replace(/\./g, '').trim();
+
+  const months = {
+    januari: 1, jan: 1, january: 1,
+    februari: 2, feb: 2, pebruari: 2, peb: 2, february: 2,
+    maret: 3, mar: 3, march: 3,
+    april: 4, apr: 4,
+    mei: 5, may: 5,
+    juni: 6, jun: 6, june: 6,
+    juli: 7, jul: 7, july: 7,
+    agustus: 8, agu: 8, agt: 8, aug: 8, august: 8,
+    september: 9, sep: 9, sept: 9,
+    oktober: 10, okt: 10, oct: 10, october: 10,
+    november: 11, nov: 11,
+    desember: 12, des: 12, dec: 12, december: 12
+  };
+
+  return months[key] || 0;
+}
+
+/**
  * Menormalisasi berbagai representasi tanggal menjadi bulan YYYY-MM.
  * Mendukung objek Date, serial Spreadsheet, 'YYYY-MM-DD', 'YYYY-MM',
- * 'DD/MM/YYYY', dan 'DD-MM-YYYY'.
+ * 'DD/MM/YYYY', 'DD-MM-YYYY', serta nama bulan Indonesia/Inggris
+ * (mis. "1 Des 2026", "8 Desember 2026", "Desember 2026").
  *
  * @param {*} value Nilai tanggal/bulan.
  * @return {string} Bulan YYYY-MM, atau string kosong bila tidak valid.
@@ -765,6 +794,29 @@ function normalizeMonthYYYYMM_(value) {
   if (match) {
     const month = Number(match[2]);
     return month >= 1 && month <= 12 ? match[3] + '-' + pad2_(month) : '';
+  }
+
+  // Nama bulan Indonesia/Inggris: "1 Des 2026", "8 Agustus 2026",
+  // "Desember 2026", atau "December 8, 2026" (termasuk komponen waktu).
+  match = text.match(/^(\d{1,2})\s+([A-Za-z]+)\.?,?\s+(\d{4})(?:[ T].*)?$/);
+
+  if (match) {
+    const month = monthNumberFromName_(match[2]);
+    return month ? match[3] + '-' + pad2_(month) : '';
+  }
+
+  match = text.match(/^([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})(?:[ T].*)?$/);
+
+  if (match) {
+    const month = monthNumberFromName_(match[1]);
+    return month ? match[3] + '-' + pad2_(month) : '';
+  }
+
+  match = text.match(/^([A-Za-z]+)\.?\s+(\d{4})(?:[ T].*)?$/);
+
+  if (match) {
+    const month = monthNumberFromName_(match[1]);
+    return month ? match[2] + '-' + pad2_(month) : '';
   }
 
   const parsed = new Date(text);
