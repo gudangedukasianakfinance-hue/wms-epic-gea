@@ -58,14 +58,112 @@ function resolveInboundPendingQuarantineQty_(record) {
   const status = normalizeText_(source.Status_Inbound).toUpperCase();
   const damageQty = Math.max(0, toNumber_(source.Qty_Karantina));
 
-  if (INBOUND_PENDING_STATUSES.indexOf(status) === -1 && status !== 'RECEIVED') {
-    // Sudah putaway/selesai: hanya karantina kerusakan yang tersisa.
-    return COMPLETED_INBOUND_STATUSES.indexOf(status) !== -1 ? damageQty : 0;
+  // PENDING = rencana PO dari approval pengajuan; barang belum tiba sehingga
+  // tidak boleh menambah stok aktif maupun karantina.
+  if (status === 'PENDING') return 0;
+
+  if (status === 'RECEIVED' || status === 'PENDING_PUTAWAY') {
+    // Seluruh unit yang sudah tiba masih berada di area QC/Belum Putaway.
+    return Math.max(0, resolveInboundReceivedQty_(source));
   }
 
-  // Belum putaway: hold qty pending-putaway. Qty_Karantina damage tetap ikut
-  // (resolveInboundPutawayQty_ sudah mengecualikannya dari qty aktif).
-  return Math.max(0, resolveInboundPutawayQty_(source)) + damageQty;
+  if (COMPLETED_INBOUND_STATUSES.indexOf(status) !== -1) {
+    // Sudah putaway: yang tersisa hanya karantina permanen (rijek/lebih supp).
+    return damageQty;
+  }
+
+  return 0;
+}
+
+/**
+ * Hitung hasil putaway/QC dari satu baris Inbound_Log.
+ *
+ * Tanpa opsi eksplisit (jalur AppSheet lama) qty aktif mengikuti
+ * resolveInboundPutawayQty_ = Qty_RCV - Qty_Karantina agar kompatibel dengan
+ * data yang Qty_QC_Pass-nya tidak ikut diperbarui saat Qty_RCV diedit.
+ *
+ * Dengan opsi eksplisit (payload INBOUND_PUTAWAY / sync terstruktur):
+ * - qtyQcPass        -> Stok_Aktif
+ * - qtyRijek         -> Karantina Rijek/Rusak
+ * - qtyLebihSupplier -> Karantina Lebih dari Supplier
+ *
+ * @param {Object} record Baris Inbound_Log.
+ * @param {Object} [options] Opsi qtyQcPass/qtyRijek/qtyKarantina/qtyLebihSupplier.
+ * @return {{qtyRcv: number, qtyQcPass: number, qtyRijek: number, qtyLebihSupplier: number, qtyKarantina: number, lebihQty: number, kurangQty: number, structured: boolean}}
+ */
+function resolveInboundPutawayOutcome_(record, options) {
+  const source = record || {};
+  const opts = options || {};
+  const qtyRcv = Math.max(0, resolveInboundReceivedQty_(source));
+  const existingQcPass = Math.max(0, toNumber_(source.Qty_QC_Pass));
+  const existingKarantina = Math.max(0, toNumber_(source.Qty_Karantina));
+  const structured = hasInboundOptionValue_(opts.qtyQcPass) ||
+    hasInboundOptionValue_(opts.qtyRijek) ||
+    hasInboundOptionValue_(opts.qtyKarantina) ||
+    hasInboundOptionValue_(opts.qtyLebihSupplier);
+
+  let qtyQcPass;
+  let qtyRijek;
+  let qtyLebihSupplier;
+
+  if (structured) {
+    qtyRijek = hasInboundOptionValue_(opts.qtyRijek)
+      ? Math.max(0, toNumber_(opts.qtyRijek))
+      : (hasInboundOptionValue_(opts.qtyKarantina) ? Math.max(0, toNumber_(opts.qtyKarantina)) : existingKarantina);
+    qtyLebihSupplier = hasInboundOptionValue_(opts.qtyLebihSupplier)
+      ? Math.max(0, toNumber_(opts.qtyLebihSupplier))
+      : 0;
+    qtyQcPass = hasInboundOptionValue_(opts.qtyQcPass)
+      ? Math.max(0, toNumber_(opts.qtyQcPass))
+      : (existingQcPass > 0 ? existingQcPass : Math.max(0, qtyRcv - existingKarantina));
+  } else {
+    qtyQcPass = Math.max(0, resolveInboundPutawayQty_(source));
+    qtyRijek = existingKarantina;
+    qtyLebihSupplier = 0;
+  }
+
+  const qtyKarantina = qtyRijek + qtyLebihSupplier;
+  const qtyAccounted = qtyQcPass + qtyKarantina;
+  // Bila Qty_RCV kosong, jangan menghasilkan tag selisih palsu.
+  const qtyBasis = qtyRcv > 0 ? qtyRcv : qtyAccounted;
+  const lebihQty = qtyAccounted > qtyBasis
+    ? Math.max(qtyLebihSupplier, qtyAccounted - qtyBasis)
+    : 0;
+  const kurangQty = qtyAccounted < qtyBasis ? qtyBasis - qtyAccounted : 0;
+
+  return {
+    qtyRcv: qtyRcv,
+    qtyQcPass: qtyQcPass,
+    qtyRijek: qtyRijek,
+    qtyLebihSupplier: qtyLebihSupplier,
+    qtyKarantina: qtyKarantina,
+    lebihQty: lebihQty,
+    kurangQty: kurangQty,
+    structured: structured
+  };
+}
+
+/**
+ * Susun teks Keterangan final: pertahankan catatan lama, buang tag supplier
+ * lama agar idempoten, lalu tambahkan tag LEBIH/KURANG yang baru.
+ *
+ * @param {*} existing Keterangan tersimpan.
+ * @param {*} provided Keterangan dari payload (opsional).
+ * @param {number} lebihQty Selisih lebih terhadap PO.
+ * @param {number} kurangQty Selisih kurang terhadap PO.
+ * @return {string} Keterangan final (boleh kosong).
+ */
+function composeInboundKeterangan_(existing, provided, lebihQty, kurangQty) {
+  const base = stripInboundSupplierTags_(
+    hasInboundOptionValue_(provided) ? provided : existing
+  );
+  const parts = [];
+
+  if (base) parts.push(base);
+  if (lebihQty > 0) parts.push('[LEBIH_SUPPLIER:' + lebihQty + ']');
+  if (kurangQty > 0) parts.push('[KURANG_SUPPLIER:' + kurangQty + ']');
+
+  return parts.join(' ').trim();
 }
 
 /** Jumlah karantina/hold valid dari seluruh log inbound untuk satu SKU. */
@@ -471,6 +569,14 @@ function executePutaway(ctx) {
   const pdfBase64 = normalizeText_(getOptionalParam_(ctx, 'fileBase64')) || normalizeText_(getOptionalParam_(ctx, 'pdfBase64'));
   const pdfFileName = normalizeText_(getOptionalParam_(ctx, 'fileName') || getOptionalParam_(ctx, 'pdfFileName'));
 
+  // Input QC terstruktur (opsional). Bila tidak dikirim, perilaku lama tetap
+  // dipakai agar webhook/AppSheet versi lama tidak berubah.
+  const qtyQcPassInput = getOptionalParam_(ctx, 'qtyQcPass');
+  const qtyRijekInput = getOptionalParam_(ctx, 'qtyRijek');
+  const qtyKarantinaInput = getOptionalParam_(ctx, 'qtyKarantina');
+  const qtyLebihSupplierInput = getOptionalParam_(ctx, 'qtyLebihSupplier');
+  const keteranganInput = getOptionalParam_(ctx, 'keterangan');
+
   // Drive I/O tidak boleh berjalan sambil memegang ScriptLock: upload PDF
   // diselesaikan lebih dulu, lalu URL-nya dicatat saat mutasi sheet.
   let linkPdf = '';
@@ -510,29 +616,63 @@ function executePutaway(ctx) {
     throw createAppError(400, 'Transaksi inbound ' + idInbound + ' tidak memiliki Kode_SKU.');
   }
 
-  const qtyQcPass = toNumber_(inboundRow.record.Qty_QC_Pass);
-  const qtyRcvRaw = toNumber_(inboundRow.record.Qty_RCV !== undefined
-    ? inboundRow.record.Qty_RCV
-    : inboundRow.record.Qty_Terima);
-  const qtyKarantina = toNumber_(inboundRow.record.Qty_Karantina);
+  const qtyRcvRaw = resolveInboundReceivedQty_(inboundRow.record);
+  const qtyQcPassRaw = toNumber_(inboundRow.record.Qty_QC_Pass);
+  const qtyKarantinaRaw = toNumber_(inboundRow.record.Qty_Karantina);
 
-  if (qtyRcvRaw < 0 || qtyQcPass < 0 || qtyKarantina < 0) {
+  if (qtyRcvRaw < 0 || qtyQcPassRaw < 0 || qtyKarantinaRaw < 0) {
     throw createAppError(400, 'Kuantitas RCV/QC/karantina pada transaksi ' + idInbound + ' tidak valid.');
   }
 
-  const qtyBaru = resolveInboundPutawayQty_(inboundRow.record);
+  const outcome = resolveInboundPutawayOutcome_(inboundRow.record, {
+    qtyQcPass: qtyQcPassInput,
+    qtyRijek: qtyRijekInput,
+    qtyKarantina: qtyKarantinaInput,
+    qtyLebihSupplier: qtyLebihSupplierInput
+  });
+  const qtyBaru = outcome.qtyQcPass;
+  const qtyKarantinaFinal = outcome.qtyKarantina;
+  const keteranganFinal = composeInboundKeterangan_(
+    inboundRow.record.Keterangan,
+    keteranganInput,
+    outcome.lebihQty,
+    outcome.kurangQty
+  );
+
+  // Kolom H/I/Keterangan hanya ditulis bila header-nya memang sudah ada.
+  const inboundFieldUpdates = {};
+  if (inboundRecords.headerIndex.Qty_QC_Pass !== undefined &&
+      Math.max(0, toNumber_(inboundRow.record.Qty_QC_Pass)) !== qtyBaru) {
+    inboundFieldUpdates.Qty_QC_Pass = qtyBaru;
+  }
+  if (inboundRecords.headerIndex.Qty_Karantina !== undefined &&
+      Math.max(0, toNumber_(inboundRow.record.Qty_Karantina)) !== qtyKarantinaFinal) {
+    inboundFieldUpdates.Qty_Karantina = qtyKarantinaFinal;
+  }
+  if (inboundRecords.headerIndex.Keterangan !== undefined &&
+      keteranganFinal &&
+      keteranganFinal !== normalizeText_(inboundRow.record.Keterangan)) {
+    inboundFieldUpdates.Keterangan = keteranganFinal;
+  }
+
   const existingInboundRow = findKartuStokReference_(spreadsheet, idInbound, 'INBOUND');
   const existingQuarantineRow = findKartuStokReference_(spreadsheet, idInbound, 'KARANTINA');
   const qtyLama = existingInboundRow ? Math.max(0, toNumber_(existingInboundRow.record.Qty_Masuk)) : 0;
   const deltaInbound = existingInboundRow ? qtyBaru - qtyLama : (qtyBaru > 0 ? qtyBaru : 0);
+  const qtyKarantinaLama = existingQuarantineRow
+    ? Math.max(0, toNumber_(existingQuarantineRow.record.Qty_Masuk))
+    : 0;
 
   // Upsert: bila baris INBOUND sudah ada, jangan menambah baris baru. Hanya
   // selisih Qty_RCV yang diterapkan ke Stok_Gudang dan baris Kartu_Stok lama.
   const needsInbound = !existingInboundRow && qtyBaru > 0;
   const needsInboundUpdate = !!existingInboundRow && deltaInbound !== 0;
-  const needsQuarantine = qtyKarantina > 0 && !existingQuarantineRow;
+  const needsQuarantine = qtyKarantinaFinal > 0 && !existingQuarantineRow;
+  const needsQuarantineUpdate = !!existingQuarantineRow && qtyKarantinaLama !== qtyKarantinaFinal;
+  const hasInboundFieldUpdates = Object.keys(inboundFieldUpdates).length > 0;
 
   if (!needsInbound && !needsInboundUpdate && !needsQuarantine &&
+      !needsQuarantineUpdate && !hasInboundFieldUpdates &&
       COMPLETED_INBOUND_STATUSES.indexOf(status) !== -1) {
     return inboundPutawayAlreadyCompleted_(warehouse, spreadsheet, {
       idInbound: idInbound, kodeSku: kodeSku, namaBarang: namaBarangTersimpan, lokasiRak: lokasiRak
@@ -545,7 +685,7 @@ function executePutaway(ctx) {
   // Stok aktif hanya berubah sebesar qty baru (baris baru) atau delta (upsert).
   const stokDelta = needsInbound ? qtyBaru : (needsInboundUpdate ? deltaInbound : 0);
   const saldoAkhir = saldoAwal + stokDelta;
-  const karantinaAkhir = sumInboundQuarantineExcludingId_(inboundRecords, kodeSku, idInbound) + qtyKarantina;
+  const karantinaAkhir = sumInboundQuarantineExcludingId_(inboundRecords, kodeSku, idInbound) + qtyKarantinaFinal;
   const timestamp = currentTimestamp_();
 
   if (stock.row) {
@@ -582,18 +722,24 @@ function executePutaway(ctx) {
       qtyMasuk: qtyBaru,
       qtyKeluar: 0,
       saldoAkhir: saldoAkhir,
-      pic: getSessionPic_(ctx)
+      pic: getSessionPic_(ctx),
+      keterangan: keteranganFinal
     });
 
     idMutasi = mutation.idMutasi;
   } else if (needsInboundUpdate) {
     const kartuRecords = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.KARTU_STOK);
     const saldoAkhirLama = toNumber_(existingInboundRow.record.Saldo_Akhir);
-
-    updateRecordFields_(kartuRecords, existingInboundRow.rowNumber, {
+    const updates = {
       Qty_Masuk: qtyBaru,
       Saldo_Akhir: saldoAkhirLama + deltaInbound
-    });
+    };
+
+    if (kartuRecords.headerIndex.Keterangan !== undefined && keteranganFinal) {
+      updates.Keterangan = keteranganFinal;
+    }
+
+    updateRecordFields_(kartuRecords, existingInboundRow.rowNumber, updates);
   }
 
   // Catat karantina ke Kartu_Stok jika Qty_Karantina > 0.
@@ -607,11 +753,21 @@ function executePutaway(ctx) {
       jenisTransaksi: 'KARANTINA',
       tanggal: tanggalSumber,
       saldoAwal: saldoAwalKartu,
-      qtyMasuk: qtyKarantina,
+      qtyMasuk: qtyKarantinaFinal,
       qtyKeluar: 0,
       saldoAkhir: saldoAwalKartu,
-      pic: getSessionPic_(ctx)
+      pic: getSessionPic_(ctx),
+      keterangan: keteranganFinal
     });
+  } else if (needsQuarantineUpdate) {
+    const kartuRecords = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.KARTU_STOK);
+    const updates = { Qty_Masuk: qtyKarantinaFinal };
+
+    if (kartuRecords.headerIndex.Keterangan !== undefined && keteranganFinal) {
+      updates.Keterangan = keteranganFinal;
+    }
+
+    updateRecordFields_(kartuRecords, existingQuarantineRow.rowNumber, updates);
   }
 
   // Stok_Karantina sudah ditulis sekali di blok update Stok_Gudang di atas
@@ -620,7 +776,7 @@ function executePutaway(ctx) {
   // dari status lama: status Inbound_Log baru diubah ke PUTAWAY_COMPLETED di
   // bawah, sehingga pembacaan kedua akan menghasilkan 0 dan merusak akumulasi.
 
-  const inboundUpdate = { Status_Inbound: 'PUTAWAY_COMPLETED' };
+  const inboundUpdate = Object.assign({ Status_Inbound: 'PUTAWAY_COMPLETED' }, inboundFieldUpdates);
 
   // Simpan kembali lokasi rak hasil resolusi ke kolom L agar baris Inbound_Log
   // tetap konsisten meskipun webhook tidak mengirim lokasiRak.
@@ -641,9 +797,14 @@ function executePutaway(ctx) {
     lokasiRak: lokasiRak,
     saldoAwal: saldoAwal,
     qtyMasuk: qtyBaru,
+    qtyQcPass: qtyBaru,
     qtyDelta: stokDelta,
     qtySebelumnya: qtyLama,
-    qtyKarantina: qtyKarantina,
+    qtyKarantina: qtyKarantinaFinal,
+    qtyRijek: outcome.qtyRijek,
+    qtyLebihSupplier: outcome.qtyLebihSupplier,
+    lebihQty: outcome.lebihQty,
+    kurangQty: outcome.kurangQty,
     saldoAkhir: saldoAkhir,
     stokKarantinaAkhir: karantinaAkhir,
     idMutasi: idMutasi,
@@ -723,7 +884,8 @@ function putawayInbound(ctx) {
  * @param {string} userEmail PIC pencatat mutasi.
  * @return {{syncedCount: number, processedIds: Array<string>}}
  */
-function syncCompletedPutawayFromSheet(dbId, userEmail) {
+function syncCompletedPutawayFromSheet(dbId, userEmail, options) {
+  const putawayOptions = options && typeof options === 'object' ? options : null;
   const lock = LockService.getScriptLock();
 
   try {
@@ -862,6 +1024,8 @@ function syncCompletedPutawayFromSheet(dbId, userEmail) {
     const pendingStockRowsByKey = {};
     const changedInboundRows = [];
     const changedInboundValues = [];
+    const quarantineOverrideByRef = {};
+    const inboundFieldUpdatesByRow = {};
     const baseMutasiId = generateSequenceId_(kartuRecords, 'ID_Mutasi', 'MUT');
     const mutasiMatch = baseMutasiId.match(/^(.*-)(\d+)$/);
     const mutasiPrefix = mutasiMatch ? mutasiMatch[1] : baseMutasiId.replace(/\d+$/, '');
@@ -888,17 +1052,53 @@ function syncCompletedPutawayFromSheet(dbId, userEmail) {
 
       // Qty_RCV menjadi sumber utama (termasuk saat diedit ulang). Untuk baris
       // INBOUND yang sudah ada, terapkan hanya selisihnya agar tidak dobel.
-      const qtyBaru = resolveInboundPutawayQty_({
+      const inboundRecordRow = inboundRecords.rows.filter(function (item) { return item.rowNumber === index + 2; })[0];
+      const sourceRecord = inboundRecordRow ? inboundRecordRow.record : {
         Qty_RCV: row[6],
         Qty_QC_Pass: row[7],
         Qty_Karantina: row[8]
-      });
+      };
+      const outcome = resolveInboundPutawayOutcome_(sourceRecord, putawayOptions || {});
+      const qtyBaru = outcome.qtyQcPass;
+      const qtyKarantinaBaru = putawayOptions
+        ? outcome.qtyKarantina
+        : Math.max(0, toNumber_(sourceRecord.Qty_Karantina));
+      const keteranganFinal = putawayOptions
+        ? composeInboundKeterangan_(
+            sourceRecord.Keterangan,
+            putawayOptions.keterangan,
+            outcome.lebihQty,
+            outcome.kurangQty
+          )
+        : '';
+      const inboundFieldUpdates = {};
+
+      if (putawayOptions) {
+        if (inboundRecords.headerIndex.Qty_QC_Pass !== undefined &&
+            Math.max(0, toNumber_(sourceRecord.Qty_QC_Pass)) !== qtyBaru) {
+          inboundFieldUpdates.Qty_QC_Pass = qtyBaru;
+        }
+        if (inboundRecords.headerIndex.Qty_Karantina !== undefined &&
+            Math.max(0, toNumber_(sourceRecord.Qty_Karantina)) !== qtyKarantinaBaru) {
+          inboundFieldUpdates.Qty_Karantina = qtyKarantinaBaru;
+        }
+        if (inboundRecords.headerIndex.Keterangan !== undefined &&
+            keteranganFinal &&
+            keteranganFinal !== normalizeText_(sourceRecord.Keterangan)) {
+          inboundFieldUpdates.Keterangan = keteranganFinal;
+        }
+
+        quarantineOverrideByRef[idKey] = qtyKarantinaBaru;
+        inboundFieldUpdatesByRow[index + 2] = inboundFieldUpdates;
+      }
+
+      const hasFieldUpdates = Object.keys(inboundFieldUpdates).length > 0;
       const existingInbound = existingInboundByRef[idKey] || null;
       const deltaInbound = existingInbound ? qtyBaru - existingInbound.qty : qtyBaru;
 
       processedBatchRefs.add(idKey);
-      if (!existingInbound && qtyBaru <= 0) return;
-      if (existingInbound && deltaInbound === 0) return;
+      if (!existingInbound && qtyBaru <= 0 && !hasFieldUpdates) return;
+      if (existingInbound && deltaInbound === 0 && !hasFieldUpdates) return;
 
       // Untuk baris baru qty = qtyBaru; untuk upsert qty = delta yang
       // diterapkan ke Stok_Gudang.
@@ -987,7 +1187,11 @@ function syncCompletedPutawayFromSheet(dbId, userEmail) {
         // Keterangan diisi hanya bila kolomnya tersedia agar skema 10 kolom lama
         // tetap valid tanpa perubahan struktur.
         if (keteranganColumn !== undefined) {
-          kartuRecord[kartuRecords.headers[keteranganColumn]] = 'Putaway ke ' + lokasiRak;
+          const fieldUpdate = inboundFieldUpdatesByRow[index + 2];
+          kartuRecord[kartuRecords.headers[keteranganColumn]] =
+            (fieldUpdate && fieldUpdate.Keterangan)
+              ? fieldUpdate.Keterangan
+              : ('Putaway ke ' + lokasiRak);
         }
 
         newKartuRows.push(kartuRecords.headers.map(function (header) {
@@ -996,10 +1200,10 @@ function syncCompletedPutawayFromSheet(dbId, userEmail) {
         }));
       }
 
-      const inboundRecordRow = inboundRecords.rows.filter(function (item) { return item.rowNumber === index + 2; })[0];
       if (inboundRecordRow) {
         const inboundValuesRow = inboundRecords.headers.map(function (header) {
           if (header === 'Lokasi_Rak') return lokasiRak;
+          if (inboundFieldUpdates[header] !== undefined) return inboundFieldUpdates[header];
           return inboundRecordRow.record[header] === undefined ? '' : inboundRecordRow.record[header];
         });
         changedInboundRows.push(inboundRecordRow);
@@ -1026,7 +1230,9 @@ function syncCompletedPutawayFromSheet(dbId, userEmail) {
         if (COMPLETED_INBOUND_STATUSES.indexOf(status) === -1) return;
         const idInbound = normalizeText_(row[0]);
         if (!idInbound) return;
-        const qtyKarantina = toNumber_(row[8]); // Qty_Karantina
+        const qtyKarantina = Object.prototype.hasOwnProperty.call(quarantineOverrideByRef, idInbound.toUpperCase())
+          ? quarantineOverrideByRef[idInbound.toUpperCase()]
+          : toNumber_(row[8]); // Qty_Karantina
         if (!qtyKarantina || qtyKarantina <= 0) return;
 
         // Cek apakah baris KARANTINA sudah ada berdasarkan Referensi_ID
@@ -1075,7 +1281,11 @@ function syncCompletedPutawayFromSheet(dbId, userEmail) {
           const statusInbound = normalizeText_(inboundRow[9]).toUpperCase();
           if (normalizeText_(inboundRow[4]).toUpperCase() !== sku.toUpperCase()) return sum;
           if (COMPLETED_INBOUND_STATUSES.indexOf(statusInbound) === -1) return sum;
-          return sum + Math.max(0, toNumber_(inboundRow[8]));
+          const refKey = normalizeText_(inboundRow[0]).toUpperCase();
+          const qtyRow = Object.prototype.hasOwnProperty.call(quarantineOverrideByRef, refKey)
+            ? quarantineOverrideByRef[refKey]
+            : Math.max(0, toNumber_(inboundRow[8]));
+          return sum + qtyRow;
         }, 0);
 
         // Perbarui Stok_Karantina di Stok_Gudang.
@@ -1122,7 +1332,11 @@ function syncCompletedPutawayFromSheet(dbId, userEmail) {
 
         // Keterangan opsional
         if (keteranganColumn !== undefined) {
-          kartuRecord[kartuRecords.headers[keteranganColumn]] = 'Karantina dari ' + idInbound;
+          const fieldUpdate = inboundFieldUpdatesByRow[index + 2];
+          kartuRecord[kartuRecords.headers[keteranganColumn]] =
+            (fieldUpdate && fieldUpdate.Keterangan)
+              ? fieldUpdate.Keterangan
+              : ('Karantina dari ' + idInbound);
         }
 
         newKartuRows.push(kartuRecords.headers.map(function (header) {

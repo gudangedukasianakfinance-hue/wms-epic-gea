@@ -531,6 +531,71 @@ function getStockSnapshot_(spreadsheet, kodeSku) {
 }
 
 /**
+ * Qty fisik yang sudah tiba pada satu baris Inbound_Log.
+ *
+ * Qty_RCV adalah kolom kanonik. Qty_Terima dipakai sebagai alias data lama,
+ * sedangkan Qty_QC_Pass + Qty_Karantina menjadi fallback terakhir bila kedua
+ * kolom penerimaan belum diisi (mis. baris hasil AppSheet parsial).
+ *
+ * @param {Object} record Baris Inbound_Log.
+ * @return {number} Qty diterima (>= 0).
+ */
+function resolveInboundReceivedQty_(record) {
+  const source = record || {};
+
+  if (normalizeText_(source.Qty_RCV) !== '') return Math.max(0, toNumber_(source.Qty_RCV));
+  if (normalizeText_(source.Qty_Terima) !== '') return Math.max(0, toNumber_(source.Qty_Terima));
+
+  return Math.max(0, toNumber_(source.Qty_QC_Pass)) + Math.max(0, toNumber_(source.Qty_Karantina));
+}
+
+/**
+ * True bila nilai parameter opsional benar-benar dikirim caller.
+ *
+ * @param {*} value Nilai parameter.
+ * @return {boolean} True bila bukan undefined/null/string kosong.
+ */
+function hasInboundOptionValue_(value) {
+  return value !== undefined && value !== null && normalizeText_(value) !== '';
+}
+
+/**
+ * Angka kuantitas yang tercatat pada tag supplier di teks bebas.
+ * Mendukung format `[LEBIH_SUPPLIER:3]`, `LEBIH_SUPPLIER=3`, dan tag tanpa
+ * angka (mengembalikan 0 agar pemanggil memakai selisih Qty sebagai fallback).
+ *
+ * @param {*} text Teks Keterangan.
+ * @param {string} tagName Nama tag, mis. LEBIH_SUPPLIER / OVER_SUPPLIER.
+ * @return {number} Qty pada tag (>= 0).
+ */
+function parseInboundTagQty_(text, tagName) {
+  const upper = normalizeText_(text).toUpperCase();
+  const wanted = normalizeText_(tagName).toUpperCase();
+
+  if (!upper || !wanted) return 0;
+
+  const escaped = wanted.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = upper.match(new RegExp(escaped + '(?:\\s*[:=]\\s*(\\d+(?:[.,]\\d+)?))?', 'i'));
+
+  if (!match) return 0;
+  return Math.max(0, toNumber_(match[1] || 0));
+}
+
+/**
+ * Hapus tag selisih supplier lama dari teks agar penulisan ulang idempoten.
+ *
+ * @param {*} text Teks Keterangan.
+ * @return {string} Teks tanpa tag LEBIH/KURANG/OVER supplier.
+ */
+function stripInboundSupplierTags_(text) {
+  return normalizeText_(text)
+    .replace(/\[(?:LEBIH|KURANG|OVER)_SUPPLIER(?::[^\]]*)?\]/gi, ' ')
+    .replace(/\b(?:LEBIH|KURANG|OVER)_SUPPLIER(?:\s*[:=]?\s*\d+(?:[.,]\d+)?)?\b/gi, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
  * Mengubah nilai sel menjadi angka. Mendukung format "1.234,56" dan "1,234.56".
  * Nilai kosong/tidak valid menjadi 0.
  *
@@ -863,7 +928,7 @@ function generateSequenceId_(recordsOrList, idHeader, prefix) {
  * Menambahkan baris audit trail pada Kartu_Stok.
  *
  * @param {string} warehouseCode Kode gudang EPIC/GEA.
- * @param {{kodeSku: string, referensiId: string, jenisTransaksi: string, saldoAwal: number, qtyMasuk?: number, qtyKeluar?: number, saldoAkhir?: number, pic: string}} entry Data mutasi.
+ * @param {{kodeSku: string, referensiId: string, jenisTransaksi: string, saldoAwal: number, qtyMasuk?: number, qtyKeluar?: number, saldoAkhir?: number, pic: string, keterangan?: string}} entry Data mutasi.
  * @return {{idMutasi: string, saldoAkhir: number}}
  */
 function appendKartuStok_(warehouseCode, entry) {
@@ -880,7 +945,7 @@ function appendKartuStok_(warehouseCode, entry) {
   // tanggal (misalnya pemanggilan lama) yang memakai timestamp saat ini.
   const tanggal = normalizeText_(entry.tanggal) || currentTimestamp_();
 
-  appendRecordToRecords_(records, {
+  const record = {
     ID_Mutasi: idMutasi,
     Tanggal: tanggal,
     Kode_SKU: normalizeText_(entry.kodeSku),
@@ -891,7 +956,15 @@ function appendKartuStok_(warehouseCode, entry) {
     Qty_Keluar: qtyKeluar,
     Saldo_Akhir: saldoAkhir,
     PIC: normalizeText_(entry.pic)
-  });
+  };
+
+  // Keterangan hanya ikut ditulis bila kolomnya sudah ada pada sheet. Header
+  // tidak pernah dibuat/diubah dari sini.
+  if (normalizeText_(entry.keterangan) && records.headerIndex.Keterangan !== undefined) {
+    record.Keterangan = normalizeText_(entry.keterangan);
+  }
+
+  appendRecordToRecords_(records, record);
 
   return { idMutasi: idMutasi, saldoAkhir: saldoAkhir };
 }

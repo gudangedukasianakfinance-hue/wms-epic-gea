@@ -21,9 +21,22 @@ function getInventoryStock(ctx) {
   // otomatis. Rekonsiliasi hanya dijalankan eksplisit lewat INVENTORY_REBUILD
   // atau pemanggilan reconcileInventoryMaster_ dari jalur mutasi.
   const records = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.STOK_GUDANG);
+  // Inbound_Log dibaca read-only untuk memecah Stok_Karantina menjadi
+  // qcPending (Belum Putaway/Area QC), rijek, dan overSupplier.
+  const inboundRecords = readSheetRecords_(spreadsheet, CONFIG.TABS.INBOUND_LOG);
+  const karantinaBySku = buildInboundKarantinaDetailBySku_(inboundRecords);
 
   const items = records.rows.map(function (row) {
-    return row.record;
+    const item = row.record;
+    const sku = normalizeText_(item.Kode_SKU).toUpperCase();
+    const rawDetail = karantinaBySku[sku] || { qcPending: 0, rijek: 0, overSupplier: 0 };
+    // Samakan total rincian dengan Stok_Gudang aktual (proporsional bila
+    // sebagian karantina sudah terpotong Outbound/Transfer).
+    item.karantinaDetail = reconcileKarantinaDetailTotal_(
+      rawDetail,
+      Math.max(0, toNumber_(item.Stok_Karantina))
+    );
+    return item;
   });
 
   items.sort(compareStockItems_);
@@ -32,6 +45,115 @@ function getInventoryStock(ctx) {
     warehouse: warehouse,
     items: items,
     total: items.length
+  };
+}
+
+/**
+ * Agregasi rincian 3 jenis karantina per SKU dari Inbound_Log.
+ *
+ * - qcPending   : RECEIVED / PENDING_PUTAWAY -> max(0, Qty_RCV - Qty_Karantina)
+ * - overSupplier: baris selesai -> tag [LEBIH_SUPPLIER:N] atau selisih
+ *                 (Qty_QC_Pass + Qty_Karantina) - Qty_RCV, dibatasi Qty_Karantina
+ * - rijek       : sisa Qty_Karantina baris selesai setelah overSupplier
+ *
+ * Status PENDING (rencana PO, barang belum tiba) tidak dihitung.
+ *
+ * @param {Object} inboundRecords Hasil readSheetRecords_ tab Inbound_Log.
+ * @return {Object} Peta { SKU: { qcPending, rijek, overSupplier } }.
+ */
+function buildInboundKarantinaDetailBySku_(inboundRecords) {
+  const bySku = {};
+  const rows = inboundRecords && inboundRecords.rows ? inboundRecords.rows : [];
+
+  rows.forEach(function (row) {
+    const record = row.record || {};
+    const status = normalizeText_(record.Status_Inbound).toUpperCase();
+    const sku = normalizeText_(record.Kode_SKU).toUpperCase();
+
+    if (!sku || !status || status === 'PENDING') return;
+
+    const detail = bySku[sku] || (bySku[sku] = { qcPending: 0, rijek: 0, overSupplier: 0 });
+    const qtyRcv = Math.max(0, resolveInboundReceivedQty_(record));
+    const qtyQcPass = Math.max(0, toNumber_(record.Qty_QC_Pass));
+    const qtyKarantina = Math.max(0, toNumber_(record.Qty_Karantina));
+
+    if (status === 'RECEIVED' || status === 'PENDING_PUTAWAY') {
+      detail.qcPending += Math.max(0, qtyRcv - qtyKarantina);
+      detail.rijek += qtyKarantina;
+      return;
+    }
+
+    if (COMPLETED_INBOUND_STATUSES.indexOf(status) === -1) return;
+
+    const taggedOver = Math.max(
+      parseInboundTagQty_(record.Keterangan, 'LEBIH_SUPPLIER'),
+      parseInboundTagQty_(record.Keterangan, 'OVER_SUPPLIER')
+    );
+    const diffOver = Math.max(0, (qtyQcPass + qtyKarantina) - qtyRcv);
+    const overSupplier = Math.min(qtyKarantina, Math.max(taggedOver, diffOver));
+
+    detail.overSupplier += overSupplier;
+    detail.rijek += Math.max(0, qtyKarantina - overSupplier);
+  });
+
+  return bySku;
+}
+
+/**
+ * Sesuaikan total rincian karantina agar sama dengan Stok_Karantina aktual.
+ * Bila total mentah lebih besar/kecil (mis. sudah terpotong Outbound), setiap
+ * kategori diskalakan proporsional memakai metode sisa terbesar.
+ *
+ * @param {{qcPending: number, rijek: number, overSupplier: number}} detail Rincian mentah.
+ * @param {number} actualTotal Stok_Karantina aktual.
+ * @return {{qcPending: number, rijek: number, overSupplier: number}} Rincian selaras.
+ */
+function reconcileKarantinaDetailTotal_(detail, actualTotal) {
+  const keys = ['qcPending', 'rijek', 'overSupplier'];
+  const source = detail || {};
+  const result = {
+    qcPending: Math.max(0, toNumber_(source.qcPending)),
+    rijek: Math.max(0, toNumber_(source.rijek)),
+    overSupplier: Math.max(0, toNumber_(source.overSupplier))
+  };
+  const rawTotal = result.qcPending + result.rijek + result.overSupplier;
+  const target = Math.max(0, toNumber_(actualTotal));
+
+  if (rawTotal === target) return result;
+
+  if (rawTotal === 0) {
+    // Stok karantina ada tetapi log inbound tidak memberi rincian: klasifikasikan
+    // sebagai Belum Putaway agar total tetap terbaca.
+    result.qcPending = target;
+    return result;
+  }
+
+  const factor = target / rawTotal;
+  const scaled = {};
+  const fractions = [];
+  let allocated = 0;
+
+  keys.forEach(function (key) {
+    const value = result[key] * factor;
+    scaled[key] = Math.floor(value);
+    allocated += scaled[key];
+    fractions.push({ key: key, fraction: value - scaled[key] });
+  });
+
+  fractions.sort(function (a, b) { return b.fraction - a.fraction; });
+
+  let remainder = target - allocated;
+  let cursor = 0;
+  while (remainder > 0 && fractions.length) {
+    scaled[fractions[cursor % fractions.length].key] += 1;
+    remainder -= 1;
+    cursor += 1;
+  }
+
+  return {
+    qcPending: scaled.qcPending,
+    rijek: scaled.rijek,
+    overSupplier: scaled.overSupplier
   };
 }
 
@@ -130,16 +252,13 @@ function reconcileInventoryMasterBody_(entitas) {
       const sku = normalizeText_(row.record.Kode_SKU).toUpperCase();
       if (!sku) return;
 
-      // Pending putaway (RECEIVED/PENDING_PUTAWAY): qty ditahan sebagai
-      // Stok_Karantina agar bisa dipakai outbound sebelum putaway selesai.
-      // PUTAWAY_COMPLETED/selesai: hanya sisa Qty_Karantina (damage) yang tetap.
+      // RECEIVED/PENDING_PUTAWAY: seluruh qty yang sudah tiba ditahan sebagai
+      // Stok_Karantina (area QC / Belum Putaway). PENDING (rencana PO) = 0.
+      // PUTAWAY_COMPLETED/selesai: hanya sisa Qty_Karantina (permanen) yang tetap.
       let pendingHold = 0;
-      if (status === 'RECEIVED' || (typeof INBOUND_PENDING_STATUSES !== 'undefined' && INBOUND_PENDING_STATUSES.indexOf(status) !== -1)) {
-        pendingHold = typeof resolveInboundPutawayQty_ === 'function'
-          ? Math.max(0, resolveInboundPutawayQty_(row.record))
-          : Math.max(0, toNumber_(row.record.Qty_RCV || row.record.Qty_Terima)) - Math.max(0, toNumber_(row.record.Qty_Karantina));
-        pendingHold = Math.max(0, pendingHold) + Math.max(0, toNumber_(row.record.Qty_Karantina));
-      } else if (COMPLETED_INBOUND_STATUSES.indexOf(status) !== -1) {
+      if (status === 'RECEIVED' || status === 'PENDING_PUTAWAY') {
+        pendingHold = Math.max(0, resolveInboundReceivedQty_(row.record));
+      } else if (status !== 'PENDING' && COMPLETED_INBOUND_STATUSES.indexOf(status) !== -1) {
         pendingHold = Math.max(0, toNumber_(row.record.Qty_Karantina));
       } else {
         // Status tidak dikenal: jangan ganggu akumulasi.
@@ -148,7 +267,7 @@ function reconcileInventoryMasterBody_(entitas) {
 
       quarantineBySku[sku] = (quarantineBySku[sku] || 0) + pendingHold;
       const id = normalizeText_(row.record.ID_Inbound).toUpperCase();
-      if (id && COMPLETED_INBOUND_STATUSES.indexOf(status) !== -1) inboundById[id] = row.record;
+      if (id && status !== 'RECEIVED' && COMPLETED_INBOUND_STATUSES.indexOf(status) !== -1) inboundById[id] = row.record;
     });
   }
 
@@ -561,8 +680,11 @@ function rebuildInventoryForWarehouse_(warehouse) {
     noteSkuMeta_(sku, record.Nama_Barang, record.Lokasi_Rak, true);
 
     const status = normalizeText_(record.Status_Inbound).toUpperCase();
+    const incomingHold = status === 'RECEIVED' || status === 'PENDING_PUTAWAY';
+    const completed = !incomingHold && status !== 'PENDING' &&
+      COMPLETED_INBOUND_STATUSES.indexOf(status) !== -1;
 
-    if (COMPLETED_INBOUND_STATUSES.indexOf(status) === -1) return;
+    if (!incomingHold && !completed) return;
     if (!sku) return;
 
     observedSkuBySku[sku] = true;
@@ -580,6 +702,24 @@ function rebuildInventoryForWarehouse_(warehouse) {
       Referensi_ID: id,
       PIC: normalizeText_(record.PIC) || 'System'
     };
+
+    // Barang sudah tiba tetapi belum QC pass: seluruh Qty_RCV masih berada di
+    // area QC/Belum Putaway sehingga hanya dicatat sebagai KARANTINA.
+    if (incomingHold) {
+      const qtyHold = Math.max(0, resolveInboundReceivedQty_(record));
+
+      if (qtyHold > 0) {
+        mutations.push(Object.assign({}, common, {
+          Jenis_Transaksi: 'KARANTINA',
+          Qty_Masuk: qtyHold,
+          Qty_Keluar: 0
+        }));
+        summary.totalKarantina++;
+        quarantineBySku[sku] = (quarantineBySku[sku] || 0) + qtyHold;
+      }
+      return;
+    }
+
     const qtyQcPass = Math.max(0, toNumber_(record.Qty_QC_Pass));
     const qtyKarantina = Math.max(0, toNumber_(record.Qty_Karantina));
 
@@ -1222,7 +1362,9 @@ function recomputeKartuStokBalances_(rows) {
     const awal = runningBySku[sku] || 0;
     const masuk = Math.max(0, toNumber_(row.record.Qty_Masuk));
     const keluar = Math.max(0, toNumber_(row.record.Qty_Keluar));
-    const akhir = awal + masuk - keluar;
+    const isKarantina = normalizeText_(row.record.Jenis_Transaksi).toUpperCase() === 'KARANTINA';
+    // Baris KARANTINA adalah audit hold: tidak menambah saldo aktif berjalan.
+    const akhir = isKarantina ? awal : awal + masuk - keluar;
 
     balances[kartuStokBalanceKey_(row)] = { awal: awal, akhir: akhir };
     runningBySku[sku] = akhir;

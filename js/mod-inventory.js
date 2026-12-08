@@ -88,7 +88,7 @@
           '<article class="stat-card">' +
             '<span class="stat-card__label">Total Karantina</span>' +
             '<strong class="stat-card__value" data-stat="karantina">-</strong>' +
-            '<span class="stat-card__meta">Unit tertahan hasil QC</span>' +
+            '<span class="stat-card__meta" data-stat-meta="karantina">QC/Belum Putaway: 0 · Rijek: 0 · Lebih Supp: 0</span>' +
           '</article>' +
           '<article class="stat-card">' +
             '<span class="stat-card__label">Stok Menipis</span>' +
@@ -108,6 +108,7 @@
               '<option value="">Semua Status</option>' +
               '<option value="TERSEDIA">Tersedia</option>' +
               '<option value="MENIPIS">Stok Menipis</option>' +
+              '<option value="KARANTINA">Ada Karantina</option>' +
             '</select>' +
           '</div>' +
           '<div class="table-wrap">' +
@@ -281,11 +282,17 @@
     var totalAktif = 0;
     var totalKarantina = 0;
     var menipis = 0;
+    var detailTotals = { qcPending: 0, rijek: 0, overSupplier: 0 };
 
     state.stockItems.forEach(function (item) {
       totalAktif += ui.num(item.Stok_Aktif);
       totalKarantina += ui.num(item.Stok_Karantina);
       if (stockStatus(item) === 'MENIPIS') menipis++;
+
+      var detail = item.karantinaDetail || {};
+      detailTotals.qcPending += ui.num(detail.qcPending);
+      detailTotals.rijek += ui.num(detail.rijek);
+      detailTotals.overSupplier += ui.num(detail.overSupplier);
     });
 
     var values = {
@@ -299,6 +306,14 @@
       var el = panel.querySelector('[data-stat="' + key + '"]');
       if (el) el.textContent = values[key];
     });
+
+    var metaEl = panel.querySelector('[data-stat-meta="karantina"]');
+    if (metaEl) {
+      metaEl.textContent =
+        'QC/Belum Putaway: ' + ui.formatNumber(detailTotals.qcPending) +
+        ' · Rijek: ' + ui.formatNumber(detailTotals.rijek) +
+        ' · Lebih Supp: ' + ui.formatNumber(detailTotals.overSupplier);
+    }
   }
 
   /**
@@ -365,13 +380,28 @@
       var stokKarantina = Number(item.Stok_Karantina || 0);
       var totalStok = stokAktif + stokKarantina;
       var karantinaClass = stokKarantina > 0 ? 'num--karantina' : '';
+      var detail = item.karantinaDetail || {};
+      var detailParts = [];
+      if (ui.num(detail.qcPending) > 0) {
+        detailParts.push('QC/Belum Putaway: ' + ui.formatNumber(ui.num(detail.qcPending)));
+      }
+      if (ui.num(detail.rijek) > 0) {
+        detailParts.push('Rijek/Rusak: ' + ui.formatNumber(ui.num(detail.rijek)));
+      }
+      if (ui.num(detail.overSupplier) > 0) {
+        detailParts.push('Lebih Supplier: ' + ui.formatNumber(ui.num(detail.overSupplier)));
+      }
+      var karantinaHtml = qtyOrZero(stokKarantina) +
+        (detailParts.length
+          ? '<div class="muted" style="font-size:10.5px;line-height:1.35;margin-top:2px;white-space:normal">' + detailParts.join('<br>') + '</div>'
+          : '');
 
       return '<tr data-row data-kartu-sku="' + ui.esc(kodeSku) + '" data-status="' + ui.esc(status) + '" data-search="' + ui.esc(search) + '">' +
         '<td class="nowrap">' + ui.esc(kodeSku || '-') + '</td>' +
         '<td>' + namaCell + '</td>' +
         '<td class="nowrap"><code>' + ui.esc(item.Lokasi_Rak || '-') + '</code></td>' +
         '<td class="num">' + qtyOrZero(stokAktif) + '</td>' +
-        '<td class="num ' + karantinaClass + '">' + qtyOrZero(stokKarantina) + '</td>' +
+        '<td class="num ' + karantinaClass + '">' + karantinaHtml + '</td>' +
         '<td class="num"><strong>' + qtyOrZero(totalStok) + '</strong></td>' +
         '<td class="center"><span class="pill pill--neutral stock-status stock-status--' + status.toLowerCase() + '">' + ui.esc(status) + '</span></td>' +
         '<td class="num nowrap muted">' + ui.esc(ui.formatDateTime(item.Last_Update)) + '</td>' +

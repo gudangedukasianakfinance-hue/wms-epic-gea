@@ -83,6 +83,55 @@
     return String((item && item.Status_Inbound) || '').trim().toUpperCase() === 'PUTAWAY_COMPLETED';
   }
 
+  /**
+   * Angka pada tag supplier di Keterangan (mis. [LEBIH_SUPPLIER:3]).
+   *
+   * @param {*} text Nilai Keterangan.
+   * @param {string} tagName Nama tag.
+   * @return {number} Qty pada tag, atau 0 bila tidak ada.
+   */
+  function parseSupplierTagQty(text, tagName) {
+    var wanted = String(tagName || '').trim();
+    if (!wanted) return 0;
+    var match = String(text || '').match(new RegExp(wanted + '(?:\\s*[:=]\\s*(\\d+(?:[.,]\\d+)?))?', 'i'));
+    if (!match || !match[1]) return 0;
+    return ui.num(match[1]);
+  }
+
+  /**
+   * Ringkasan selisih PO dan rincian karantina satu baris inbound.
+   * Dipakai untuk badge tabel maupun indikator modal.
+   *
+   * @param {Object} item Item Inbound_Log.
+   * @return {{qtyRcv: number, qtyQcPass: number, qtyKarantina: number, rijek: number, lebih: number, kurang: number}}
+   */
+  function inboundDeltaSummary(item) {
+    var data = item || {};
+    var qtyRcv = ui.num(data.Qty_RCV);
+    var qtyQcPass = ui.num(data.Qty_QC_Pass);
+    var qtyKarantina = ui.num(data.Qty_Karantina);
+    var qtyBasis = qtyRcv > 0 ? qtyRcv : (qtyQcPass + qtyKarantina);
+    var taggedOver = Math.max(
+      parseSupplierTagQty(data.Keterangan, 'LEBIH_SUPPLIER'),
+      parseSupplierTagQty(data.Keterangan, 'OVER_SUPPLIER')
+    );
+    var diffOver = Math.max(0, (qtyQcPass + qtyKarantina) - qtyBasis);
+    var lebih = Math.min(qtyKarantina, Math.max(taggedOver, diffOver));
+    var rijek = Math.max(0, qtyKarantina - lebih);
+    var taggedKurang = parseSupplierTagQty(data.Keterangan, 'KURANG_SUPPLIER');
+    var diffKurang = Math.max(0, qtyBasis - (qtyQcPass + qtyKarantina));
+    var kurang = Math.max(taggedKurang, diffKurang);
+
+    return {
+      qtyRcv: qtyRcv,
+      qtyQcPass: qtyQcPass,
+      qtyKarantina: qtyKarantina,
+      rijek: rijek,
+      lebih: lebih,
+      kurang: kurang
+    };
+  }
+
   function template() {
     return '' +
       '<div class="module-head">' +
@@ -217,8 +266,9 @@
     var query = String(searchQuery || '').trim().toLowerCase();
     return monthFilteredItems().filter(function (item) {
       var itemStatus = normalizeInboundStatus(item.Status_Inbound);
-      var itemQc = ui.num(item.Qty_Karantina) > 0 ? 'karantina' : 'lolos';
-      var text = [item.ID_Inbound, item.No_PO_SJ, item.Supplier, item.Kode_SKU, item.Nama_Barang, item.Lokasi_Rak, itemStatus].join(' ').toLowerCase();
+      var isReceived = itemStatus === 'RECEIVED';
+      var itemQc = (ui.num(item.Qty_Karantina) > 0 || isReceived) ? 'karantina' : 'lolos';
+      var text = [item.ID_Inbound, item.No_PO_SJ, item.Supplier, item.Kode_SKU, item.Nama_Barang, item.Lokasi_Rak, item.Keterangan, itemStatus].join(' ').toLowerCase();
       // Filter tab "Putaway Completed" memakai spesifikasi kontrak langsung
       // dari Status_Inbound, bukan via normalizeInboundStatus.
       var statusMatch = status === 'PUTAWAY_COMPLETED'
@@ -254,8 +304,11 @@
       try { status = normalizeInboundStatus(data.Status_Inbound); } catch (ignore) { status = ''; }
       var karantina = safeNum(data.Qty_Karantina);
       var isPending = status === 'PENDING_PUTAWAY';
+      var isReceived = status === 'RECEIVED';
       var isCompleted = false;
       try { isCompleted = isCompletedInbound(data); } catch (ignore) { isCompleted = false; }
+      var deltaSummary = null;
+      try { deltaSummary = inboundDeltaSummary(data); } catch (ignore) { deltaSummary = null; }
       var tanggalText = '';
       try { tanggalText = ui.formatDate(data.Tanggal) || ''; } catch (ignore) { tanggalText = ''; }
       var poText = safeString(data.No_PO_SJ);
@@ -266,8 +319,10 @@
       var qtyRcv = safeNum(data.Qty_RCV);
       var qtyQcPass = safeNum(data.Qty_QC_Pass);
       var search = [idText, poText, supplierText, skuText, nameText, rakText, status].join(' ').toLowerCase();
-      var action = isPending
-        ? '<button type="button" class="btn btn--primary btn--sm" data-putaway="' + safeEsc(idText) + '">Alokasikan Rak</button>'
+      var action = (isPending || isReceived)
+        ? '<button type="button" class="btn btn--primary btn--sm" data-putaway="' + safeEsc(idText) + '">' +
+            (isReceived ? 'QC &amp; Putaway' : 'Alokasikan Rak') +
+          '</button>'
         : (isCompleted ? '<span class="muted" style="font-size:11.5px">Selesai</span>'
           : '<span class="muted">—</span>');
 
@@ -278,13 +333,25 @@
       var formatQty = function (value) {
         try { return ui.formatQty(value); } catch (ignore) { return String(safeNum(value)); }
       };
+      var statusBadges = [];
+      if (isReceived) statusBadges.push('Area QC / Belum Putaway');
+      if (isCompleted && deltaSummary) {
+        if (deltaSummary.rijek > 0) statusBadges.push('Rijek: ' + formatQty(deltaSummary.rijek));
+        if (deltaSummary.lebih > 0) statusBadges.push('Lebih Supplier: ' + formatQty(deltaSummary.lebih));
+        if (deltaSummary.kurang > 0) statusBadges.push('Kurang PO: ' + formatQty(deltaSummary.kurang));
+      }
       var badge = '';
       try { badge = ui.badge(status); } catch (ignore) { badge = safeEsc(status || '—'); }
+      var statusCell = badge + (statusBadges.length
+        ? '<div class="muted" style="font-size:10.5px;line-height:1.35;margin-top:3px">' +
+            statusBadges.map(function (text) { return safeEsc(text); }).join('<br>') +
+          '</div>'
+        : '');
       var pdf = '';
       try { pdf = ui.pdfLink(data.Link_PDF); } catch (ignore) { pdf = ''; }
 
       return '<tr data-row data-inbound-id="' + safeEsc(idText) + '" data-status="' + safeEsc(status) + '" data-qc="' +
-        (karantina > 0 ? 'karantina' : 'lolos') + '" data-search="' + safeEsc(search) + '">' +
+        ((karantina > 0 || isReceived) ? 'karantina' : 'lolos') + '" data-search="' + safeEsc(search) + '">' +
         '<td>' + cellStack(idText || '—', tanggalText) + '</td>' +
         '<td>' + cellStack(poText || '—', supplierText) + '</td>' +
         '<td>' + cellStack(skuText, nameText) + '</td>' +
@@ -292,7 +359,7 @@
         '<td class="num num--pos">' + formatQty(qtyQcPass) + '</td>' +
         '<td class="num ' + (karantina > 0 ? 'num--neg' : '') + '">' + formatQty(karantina) + '</td>' +
         '<td><span class="badge badge--muted">' + safeEsc(rakText || '-') + '</span></td>' +
-        '<td>' + badge + '</td>' +
+        '<td>' + statusCell + '</td>' +
         '<td class="actions-cell">' +
           '<div class="table-actions">' +
             pdf +
@@ -381,6 +448,15 @@
   function openPutaway(item) {
     if (!item) return;
 
+    var qtyRcv = ui.num(item.Qty_RCV);
+    var qtyKarantinaLama = ui.num(item.Qty_Karantina);
+    var qtyQcLama = ui.num(item.Qty_QC_Pass);
+    var defaultQcPass = qtyQcLama > 0 ? qtyQcLama : Math.max(0, qtyRcv - qtyKarantinaLama);
+    var defaultRijek = qtyKarantinaLama;
+    var defaultLebih = 0;
+    var status = normalizeInboundStatus(item.Status_Inbound);
+    var isReceived = status === 'RECEIVED';
+
     var detail =
       '<div class="detail-grid">' +
         '<div class="detail"><span class="detail__label">ID Inbound</span><span class="detail__value">' + ui.esc(item.ID_Inbound) + '</span></div>' +
@@ -388,19 +464,42 @@
         '<div class="detail"><span class="detail__label">Supplier</span><span class="detail__value">' + ui.esc(item.Supplier || '—') + '</span></div>' +
         '<div class="detail"><span class="detail__label">Tanggal</span><span class="detail__value">' + ui.esc(ui.formatDateTime(item.Tanggal)) + '</span></div>' +
         '<div class="detail detail--full"><span class="detail__label">Barang</span><span class="detail__value">' + ui.esc(item.Kode_SKU || '—') + ' · ' + ui.esc(item.Nama_Barang || '') + '</span></div>' +
-        '<div class="detail"><span class="detail__label">Qty RCV</span><span class="detail__value">' + ui.formatQty(item.Qty_RCV) + '</span></div>' +
-        '<div class="detail"><span class="detail__label">QC Pass → Stok Aktif</span><span class="detail__value">' + ui.formatQty(item.Qty_QC_Pass) + '</span></div>' +
-        '<div class="detail"><span class="detail__label">Karantina</span><span class="detail__value">' + ui.formatQty(item.Qty_Karantina) + '</span></div>' +
-        '<div class="detail"><span class="detail__label">Dokumen</span><span class="detail__value">' + ui.pdfLink(item.Link_PDF) + '</span></div>' +
+        '<div class="detail"><span class="detail__label">Qty PO / RCV</span><span class="detail__value">' + ui.formatQty(qtyRcv) + '</span></div>' +
+        '<div class="detail"><span class="detail__label">Status</span><span class="detail__value">' + ui.esc(isReceived ? 'Area QC / Belum Putaway' : status) + '</span></div>' +
+        '<div class="detail detail--full"><span class="detail__label">Dokumen</span><span class="detail__value">' + ui.pdfLink(item.Link_PDF) + '</span></div>' +
       '</div>';
 
     var body =
       detail +
       '<form id="putaway-form" novalidate>' +
+        '<div class="form-grid">' +
+          '<div class="field">' +
+            '<label for="putaway-qc">Qty Lolos QC → Stok Aktif</label>' +
+            '<input class="input" id="putaway-qc" type="number" min="0" step="1" value="' + ui.esc(String(defaultQcPass)) + '">' +
+            '<p class="field-hint">Unit yang lolos QC dan siap masuk rak.</p>' +
+          '</div>' +
+          '<div class="field">' +
+            '<label for="putaway-rijek">Qty Rijek / Rusak → Karantina</label>' +
+            '<input class="input" id="putaway-rijek" type="number" min="0" step="1" value="' + ui.esc(String(defaultRijek)) + '">' +
+            '<p class="field-hint">Unit rusak yang tetap ditahan di karantina.</p>' +
+          '</div>' +
+          '<div class="field">' +
+            '<label for="putaway-lebih">Qty Lebih dari Supplier → Karantina</label>' +
+            '<input class="input" id="putaway-lebih" type="number" min="0" step="1" value="' + ui.esc(String(defaultLebih)) + '">' +
+            '<p class="field-hint">Kelebihan kirim tidak dicampur ke Stok Aktif.</p>' +
+          '</div>' +
+        '</div>' +
+        '<div id="putaway-po-summary" role="status" aria-live="polite" style="margin:2px 0 12px;padding:10px 12px;border-radius:10px;background:#f1f5f9;font-size:13px;font-weight:600;">' +
+          'Sesuai PO' +
+        '</div>' +
         '<div class="field">' +
           '<label for="putaway-rak">Lokasi Rak <span class="req">*</span></label>' +
           '<input class="input" id="putaway-rak" name="lokasiRak" type="text" placeholder="Contoh: RAK-A-03" maxlength="40" required autocomplete="off">' +
           '<p class="field-hint">Gunakan kode rak fisik yang berlaku di gudang. Lokasi ini tersimpan pada baris stok SKU.</p>' +
+        '</div>' +
+        '<div class="field">' +
+          '<label for="putaway-keterangan">Catatan QC (Opsional)</label>' +
+          '<input class="input" id="putaway-keterangan" type="text" maxlength="200" placeholder="Mis. 2 unit penyok, 1 unit lebih kirim" autocomplete="off">' +
         '</div>' +
         '<div class="field">' +
           '<label for="putaway-file">Lampiran Bukti / Surat Jalan PDF (Opsional)</label>' +
@@ -408,14 +507,14 @@
           '<p class="field-hint">PDF maksimal 5 MB. Kosongkan jika tidak ada lampiran.</p>' +
         '</div>' +
         '<div class="form-alert" id="putaway-error" hidden role="alert"></div>' +
-        '<div class="confirm-panel" style="margin-top:14px">' +
+        '<div class="confirm-panel" id="putaway-confirm" style="margin-top:14px">' +
           ui.ICONS.info +
-          '<span>Setelah diposting, <strong>' + ui.formatQty(item.Qty_QC_Pass) + ' unit</strong> masuk ke <strong>Stok_Aktif</strong> dan transaksi berubah menjadi <strong>PUTAWAY_COMPLETED</strong>.</span>' +
+          '<span>Setelah diposting, <strong>' + ui.formatQty(defaultQcPass) + ' unit</strong> masuk ke <strong>Stok_Aktif</strong> dan transaksi berubah menjadi <strong>PUTAWAY_COMPLETED</strong>.</span>' +
         '</div>' +
       '</form>';
 
     var ref = ui.openModal({
-      eyebrow: 'Inbound · Putaway',
+      eyebrow: 'Inbound · QC Pass & Putaway',
       title: 'Alokasikan Lokasi Rak',
       subtitle: item.ID_Inbound + ' · ' + (item.No_PO_SJ || 'Tanpa PO'),
       size: 'lg',
@@ -426,15 +525,72 @@
       onMount: function (modal, close) {
         var form = modal.querySelector('#putaway-form');
         var input = modal.querySelector('#putaway-rak');
+        var inputQc = modal.querySelector('#putaway-qc');
+        var inputRijek = modal.querySelector('#putaway-rijek');
+        var inputLebih = modal.querySelector('#putaway-lebih');
+        var inputKeterangan = modal.querySelector('#putaway-keterangan');
+        var summaryBox = modal.querySelector('#putaway-po-summary');
+        var confirmPanel = modal.querySelector('#putaway-confirm');
         var errorBox = modal.querySelector('#putaway-error');
         var submit = modal.querySelector('[data-submit]');
         var fileInput = modal.querySelector('#putaway-file');
+
+        var readQty = function (element) {
+          var value = Number(element && element.value);
+          return isFinite(value) && value > 0 ? Math.round(value) : 0;
+        };
+
+        var updateSummary = function () {
+          var qc = readQty(inputQc);
+          var rijek = readQty(inputRijek);
+          var lebih = readQty(inputLebih);
+          var total = qc + rijek + lebih;
+          var text = '';
+          var background = '#f1f5f9';
+          var color = '#334155';
+
+          if (total === qtyRcv) {
+            text = 'Sesuai PO';
+          } else if (total < qtyRcv) {
+            text = 'Kurang dari PO: -' + ui.formatNumber(qtyRcv - total) + ' unit (tidak masuk stok)';
+            background = '#fffbeb';
+            color = '#92400e';
+          } else {
+            text = 'Lebih dari PO: +' + ui.formatNumber(total - qtyRcv) + ' unit';
+            background = '#eff6ff';
+            color = '#1d4ed8';
+          }
+
+          if (summaryBox) {
+            summaryBox.textContent = text;
+            summaryBox.style.background = background;
+            summaryBox.style.color = color;
+          }
+
+          if (confirmPanel) {
+            confirmPanel.innerHTML = ui.ICONS.info +
+              '<span>Setelah diposting, <strong>' + ui.formatNumber(qc) + ' unit</strong> masuk ke <strong>Stok_Aktif</strong>' +
+              (rijek + lebih > 0
+                ? ', <strong>' + ui.formatNumber(rijek + lebih) + ' unit</strong> ditahan di <strong>Stok_Karantina</strong>'
+                : '') +
+              ', dan transaksi berubah menjadi <strong>PUTAWAY_COMPLETED</strong>.</span>';
+          }
+        };
+
+        [inputQc, inputRijek, inputLebih].forEach(function (element) {
+          if (element) element.addEventListener('input', updateSummary);
+        });
+        updateSummary();
 
         form.addEventListener('submit', async function (event) {
           event.preventDefault();
           ui.showInlineError(errorBox, '');
 
           var lokasi = String(input.value || '').trim();
+          var qtyQcPass = readQty(inputQc);
+          var qtyRijek = readQty(inputRijek);
+          var qtyLebihSupplier = readQty(inputLebih);
+          var keterangan = String(inputKeterangan && inputKeterangan.value || '').trim();
 
           if (lokasi.length < 2) {
             ui.showInlineError(errorBox, 'Lokasi rak wajib diisi minimal 2 karakter.');
@@ -450,6 +606,10 @@
             var result = await WMS.api.request('INBOUND_PUTAWAY', {
               idInbound: item.ID_Inbound,
               lokasiRak: lokasi,
+              qtyQcPass: qtyQcPass,
+              qtyRijek: qtyRijek,
+              qtyLebihSupplier: qtyLebihSupplier,
+              keterangan: keterangan,
               fileBase64: prepared ? prepared.base64 : '',
               fileName: prepared ? prepared.fileName : ''
             });
