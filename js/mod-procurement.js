@@ -378,6 +378,8 @@
 
     if (status === 'APPROVED') {
       actions.push('<button type="button" class="btn btn--primary btn--sm" data-print="' + ui.esc(noSurat) + '">Cetak / Simpan PDF</button>');
+      actions.push('<button type="button" class="btn btn--secondary btn--sm" data-print-noprice="' + ui.esc(noSurat) + '">PDF Tanpa Harga</button>');
+      actions.push('<button type="button" class="btn btn--ghost btn--sm" data-wa="' + ui.esc(noSurat) + '">Kirim via WhatsApp</button>');
     }
 
     if ((status === 'PENDING_APPROVAL' || status === 'APPROVED') && canCancelProcurement()) {
@@ -581,7 +583,9 @@
 
     var footer = '<button type="button" class="btn btn--ghost" data-modal-close>Tutup</button>' +
       (approved
-        ? '<button type="button" class="btn btn--primary" data-print-doc>Cetak / Simpan PDF</button>'
+        ? '<button type="button" class="btn btn--primary" data-print-doc>Cetak / Simpan PDF</button>' +
+          '<button type="button" class="btn btn--secondary" data-print-noprice-doc>PDF Tanpa Harga</button>' +
+          '<button type="button" class="btn btn--ghost" data-wa-doc>Kirim via WhatsApp</button>'
         : '');
 
     ui.openModal({
@@ -596,6 +600,14 @@
         var printBtn = modal.querySelector('[data-print-doc]');
         if (printBtn) {
           printBtn.addEventListener('click', function () { printDocument(doc); });
+        }
+        var noPriceBtn = modal.querySelector('[data-print-noprice-doc]');
+        if (noPriceBtn) {
+          noPriceBtn.addEventListener('click', function () { printDocument(doc, { hidePrice: true }); });
+        }
+        var waBtn = modal.querySelector('[data-wa-doc]');
+        if (waBtn) {
+          waBtn.addEventListener('click', function () { openWhatsAppModal(doc); });
         }
       }
     });
@@ -1207,9 +1219,9 @@
 
   /* -------------------- Format A — Pengajuan Internal -------------------- */
 
-  function pengajuanItemsTable(doc) {
+  function pengajuanItemsTable(doc, options) {
     var items = docItems(doc);
-    var showPrice = itemHasPrice(doc);
+    var showPrice = !(options && options.hidePrice === true) && itemHasPrice(doc);
     var rows = items.map(function (item, index) {
       return '<tr>' +
         '<td class="center">' + (index + 1) + '</td>' +
@@ -1257,7 +1269,7 @@
       '</div>';
   }
 
-  function buildPengajuanHtml(doc) {
+  function buildPengajuanHtml(doc, options) {
     var entity = printEntity();
     var supplier = String(doc.pihakKeduaNama || '').trim();
     var supplierText = supplier && supplier !== '-' ? supplier : '—';
@@ -1273,17 +1285,19 @@
         '<tr><th>Nama Supplier</th><td colspan="3">' + ui.esc(supplierText) + '</td></tr>' +
       '</table>' +
       '<p>Dengan ini mengajukan permintaan pemesanan barang dengan rincian sebagai berikut:</p>' +
-      pengajuanItemsTable(doc) +
+      pengajuanItemsTable(doc, options) +
       pengajuanSignatureHtml(doc, entity, tanggalSurat) +
       '<p class="footnote">Dokumen ini merupakan pengajuan internal (PR) dan tidak memerlukan kontrak vendor. ' +
         'Dicetak dari WMS Terpadu pada ' + ui.esc(new Date().toLocaleString('id-ID')) + '.</p>';
 
-    return printPageHtml('Form Pengajuan Pemesanan Barang', doc.noSurat, body);
+    var title = 'Form Pengajuan Pemesanan Barang' + (options && options.hidePrice === true ? ' (Tanpa Harga)' : '');
+    return printPageHtml(title, doc.noSurat, body);
   }
 
   /* -------------------- Format B — Surat Kesepakatan -------------------- */
 
-  function kesepakatanItemsTable(doc, pct, dp, remaining) {
+  function kesepakatanItemsTable(doc, pct, dp, remaining, options) {
+    var hidePrice = !!(options && options.hidePrice === true);
     var items = docItems(doc);
     var rows = items.map(function (item, index) {
       return '<tr>' +
@@ -1291,10 +1305,29 @@
         '<td class="nowrap">' + ui.esc(item.kodeSku || '—') + '</td>' +
         '<td>' + ui.esc(item.namaBarang || ui.skuLabel(item.kodeSku) || '—') + '</td>' +
         '<td class="num">' + ui.formatQty(item.qty) + '</td>' +
-        '<td class="num nowrap">' + rupiah(item.hargaSatuan) + '</td>' +
-        '<td class="num nowrap">' + rupiah(item.subtotal) + '</td>' +
+        (hidePrice
+          ? ''
+          : '<td class="num nowrap">' + rupiah(item.hargaSatuan) + '</td>' +
+            '<td class="num nowrap">' + rupiah(item.subtotal) + '</td>') +
       '</tr>';
     }).join('');
+
+    if (hidePrice) {
+      return '<table class="items">' +
+        '<colgroup>' +
+          '<col style="width:32px"><col style="width:110px"><col>' +
+          '<col style="width:70px">' +
+        '</colgroup>' +
+        '<thead><tr>' +
+          '<th class="center">No</th><th>Kode SKU</th><th>Nama Barang</th>' +
+          '<th class="num">Qty</th>' +
+        '</tr></thead>' +
+        '<tbody>' + rows + '</tbody>' +
+        '<tfoot>' +
+          '<tr class="totals"><td colspan="3" class="num">Total Qty</td><td class="num">' + ui.formatQty(docTotalQty(doc)) + '</td></tr>' +
+        '</tfoot>' +
+      '</table>';
+    }
 
     return '<table class="items">' +
       '<colgroup>' +
@@ -1335,7 +1368,8 @@
       '</div>';
   }
 
-  function buildKesepakatanHtml(doc) {
+  function buildKesepakatanHtml(doc, options) {
+    var hidePrice = !!(options && options.hidePrice === true);
     var entity = printEntity();
     var pct = docDpPercent(doc);
     var total = docTotalHarga(doc);
@@ -1363,16 +1397,21 @@
       '<h3 class="pasal">Pasal 1 — Objek dan Rincian Pesanan</h3>' +
       '<ol class="clauses">' +
         '<li>PIHAK PERTAMA memesan kepada PIHAK KEDUA, dan PIHAK KEDUA menyatakan sanggup menyediakan serta menyelesaikan pesanan dengan perihal <strong>' + ui.esc(doc.perihal || '—') + '</strong>.</li>' +
-        '<li>Rincian barang, kuantitas, dan harga satuan disepakati sebagaimana tabel berikut:</li>' +
+        '<li>' + (hidePrice
+          ? 'Rincian barang dan kuantitas sebagaimana tabel berikut:'
+          : 'Rincian barang, kuantitas, dan harga satuan disepakati sebagaimana tabel berikut:') + '</li>' +
       '</ol>' +
-      kesepakatanItemsTable(doc, pct, dp, remaining) +
+      kesepakatanItemsTable(doc, pct, dp, remaining, options) +
 
       '<h3 class="pasal">Pasal 2 — Harga dan Tata Cara Pembayaran</h3>' +
       '<ol class="clauses">' +
-        '<li>Nilai kesepakatan seluruh pesanan adalah <strong>' + rupiah(total) + '</strong> dan telah disetujui oleh kedua belah pihak.</li>' +
-        '<li>PIHAK PERTAMA membayar uang muka (DP) sebesar <strong>' + ui.esc(String(pct)) + '%</strong> yaitu <strong>' + rupiah(dp) + '</strong>, dibayarkan pada saat penandatanganan Surat Kesepakatan ini.</li>' +
-        '<li>Sisa pembayaran sebesar <strong>' + rupiah(remaining) + '</strong> dibayarkan setelah seluruh pesanan selesai dikerjakan dan diterima dengan baik oleh PIHAK PERTAMA.</li>' +
-        '<li>Seluruh pembayaran dilakukan melalui transfer bank ke rekening yang ditunjuk oleh PIHAK KEDUA, dan bukti transfer disimpan sebagai dokumen sah.</li>' +
+        (hidePrice
+          ? '<li>Nilai kesepakatan, uang muka, dan tata cara pembayaran diatur dalam dokumen kesepakatan terpisah dan tidak dicantumkan dalam salinan tanpa harga ini.</li>' +
+            '<li>Seluruh pembayaran dilakukan melalui transfer bank ke rekening yang ditunjuk oleh PIHAK KEDUA, dan bukti transfer disimpan sebagai dokumen sah.</li>'
+          : '<li>Nilai kesepakatan seluruh pesanan adalah <strong>' + rupiah(total) + '</strong> dan telah disetujui oleh kedua belah pihak.</li>' +
+            '<li>PIHAK PERTAMA membayar uang muka (DP) sebesar <strong>' + ui.esc(String(pct)) + '%</strong> yaitu <strong>' + rupiah(dp) + '</strong>, dibayarkan pada saat penandatanganan Surat Kesepakatan ini.</li>' +
+            '<li>Sisa pembayaran sebesar <strong>' + rupiah(remaining) + '</strong> dibayarkan setelah seluruh pesanan selesai dikerjakan dan diterima dengan baik oleh PIHAK PERTAMA.</li>' +
+            '<li>Seluruh pembayaran dilakukan melalui transfer bank ke rekening yang ditunjuk oleh PIHAK KEDUA, dan bukti transfer disimpan sebagai dokumen sah.</li>') +
       '</ol>' +
 
       '<h3 class="pasal">Pasal 3 — Waktu Pengerjaan dan Jatuh Tempo</h3>' +
@@ -1402,11 +1441,190 @@
       kesepakatanSignatureHtml(doc, entity, tanggalSurat) +
       '<p class="footnote">' + approvedNote + ' Dokumen dicetak dari WMS Terpadu pada ' + ui.esc(new Date().toLocaleString('id-ID')) + '.</p>';
 
-    return printPageHtml('Surat Kesepakatan', doc.noSurat, body);
+    var title = 'Surat Kesepakatan' + (hidePrice ? ' (Tanpa Harga)' : '');
+    return printPageHtml(title, doc.noSurat, body);
   }
 
-  function buildPrintHtml(doc) {
-    return isTanpaJenis(doc) ? buildPengajuanHtml(doc) : buildKesepakatanHtml(doc);
+  function buildPrintHtml(doc, options) {
+    return isTanpaJenis(doc) ? buildPengajuanHtml(doc, options) : buildKesepakatanHtml(doc, options);
+  }
+
+  /* -------------------- WhatsApp (tanpa harga) -------------------- */
+
+  var WA_PHONE_STORAGE_KEY = 'wms.procurement.wa.phone.v1';
+
+  function normalizeWhatsAppPhoneProcurement(value) {
+    var digits = String(value === undefined || value === null ? '' : value).replace(/\D+/g, '');
+    if (!digits) return '';
+    if (digits.indexOf('0') === 0) return '62' + digits.slice(1);
+    if (digits.indexOf('62') === 0) return digits;
+    if (digits.indexOf('8') === 0) return '62' + digits;
+    return digits;
+  }
+
+  function getStoredWaPhoneProcurement() {
+    try { return String(global.localStorage.getItem(WA_PHONE_STORAGE_KEY) || ''); } catch (error) { return ''; }
+  }
+
+  function storeWaPhoneProcurement(value) {
+    try { global.localStorage.setItem(WA_PHONE_STORAGE_KEY, String(value || '')); } catch (error) {}
+  }
+
+  function procurementEntityLabel() {
+    var code = String(WMS.warehouseCode || '').toUpperCase();
+    if (code === 'GEA') return 'PT GEA';
+    if (code === 'EPIC') return 'CV EPIC';
+    return printEntity().legalName || code || 'Gudang';
+  }
+
+  function buildWhatsAppTextProcurement(doc) {
+    var safeDoc = doc || {};
+    var items = docItems(safeDoc);
+    var supplier = String(safeDoc.pihakKeduaNama || '').trim();
+    var jabatan = String(safeDoc.pihakKeduaJabatan || '').trim();
+    var supplierLine = supplier && supplier !== '-' ? supplier : '—';
+    if (jabatan && jabatan !== '-' && !isTanpaJenis(safeDoc)) supplierLine += ' (' + jabatan + ')';
+    var tanggalSurat = String(safeDoc.tanggal || '').slice(0, 10);
+    var lines = [];
+
+    lines.push('*PENGAJUAN ORDER / PO — ' + procurementEntityLabel() + '*');
+    lines.push('Nomor Surat: ' + (safeDoc.noSurat || '—'));
+    lines.push('Tanggal: ' + tanggalPanjang(tanggalSurat));
+    lines.push('Jenis: ' + jenisLabel(safeDoc));
+    lines.push('Status: ' + docStatus(safeDoc));
+    lines.push('Perihal: ' + (safeDoc.perihal || '—'));
+    lines.push((isTanpaJenis(safeDoc) ? 'Supplier' : 'Pihak Kedua') + ': ' + supplierLine);
+    lines.push('');
+    lines.push('*Rincian Barang*');
+
+    if (items.length) {
+      items.forEach(function (item, index) {
+        var name = String(item.namaBarang || '').trim();
+        if (!name && item.kodeSku && ui && typeof ui.skuLabel === 'function') {
+          name = String(ui.skuLabel(item.kodeSku) || '').trim();
+        }
+        if (!name) name = String(item.kodeSku || '—');
+        lines.push((index + 1) + '. ' + name + (item.kodeSku ? ' (' + item.kodeSku + ')' : '') + ' — Qty: ' + ui.formatQty(item.qty) + ' unit');
+      });
+    } else {
+      lines.push('- Tidak ada rincian item.');
+    }
+
+    lines.push('');
+    lines.push('Total Qty: ' + ui.formatQty(docTotalQty(safeDoc)) + ' unit');
+    lines.push('');
+    lines.push('Mohon konfirmasi ketersediaan dan jadwal pengiriman barang. Terima kasih.');
+    lines.push('_Pesan otomatis dari WMS Terpadu. Harga tidak dicantumkan dalam pesan ini._');
+    return lines.join('\n');
+  }
+
+  function fallbackCopyProcurementText(text) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', 'readonly');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      ui.toast(ok ? 'Pesan WhatsApp berhasil disalin.' : 'Gagal menyalin pesan.', ok ? 'success' : 'danger');
+    } catch (error) {
+      ui.toast('Gagal menyalin pesan WhatsApp.', 'danger');
+    }
+  }
+
+  function openWhatsAppModal(doc) {
+    if (!doc) return;
+    if (docStatus(doc) !== 'APPROVED') {
+      ui.toast('Dokumen harus berstatus APPROVED sebelum dikirim via WhatsApp.', 'warning');
+      return;
+    }
+
+    var message = buildWhatsAppTextProcurement(doc);
+    var storedPhone = getStoredWaPhoneProcurement();
+    var body = '<p class="muted" style="margin:0 0 12px;font-size:12px;">Pratinjau pesan pengajuan tanpa harga sebelum dikirim. Anda dapat mengedit teks dan mengisi nomor tujuan supplier (opsional).</p>' +
+      '<label class="field" for="procurement-wa-phone">' +
+        '<span class="field__label">Nomor WhatsApp Supplier / Tujuan (opsional)</span>' +
+        '<input type="tel" class="input" id="procurement-wa-phone" placeholder="0812xxxxxxxx" autocomplete="tel" value="' + ui.esc(storedPhone) + '">' +
+        '<span class="field__hint" style="display:block;margin-top:4px;font-size:11px;">Nomor diawali 0 akan dinormalisasi menjadi 62. Kosongkan untuk membuka WhatsApp tanpa nomor tujuan.</span>' +
+      '</label>' +
+      '<label class="field" for="procurement-wa-text" style="margin-top:12px;">' +
+        '<span class="field__label">Pratinjau Pesan</span>' +
+        '<textarea class="input" id="procurement-wa-text" rows="13" style="min-height:220px;resize:vertical;font-family:inherit;line-height:1.5;">' + ui.esc(message) + '</textarea>' +
+      '</label>' +
+      '<div style="display:flex;justify-content:space-between;gap:12px;margin-top:8px;font-size:11px;"><span id="procurement-wa-char-count">0 karakter</span><span class="muted">Cek kembali rincian barang sebelum mengirim.</span></div>';
+
+    var footer = '<button type="button" class="btn btn--ghost" data-modal-close>Batal</button>' +
+      '<button type="button" class="btn btn--secondary" data-pdf-noprice-wa>Unduh / Cetak PDF (Tanpa Harga)</button>' +
+      '<button type="button" class="btn btn--secondary" data-copy-wa>Salin Teks</button>' +
+      '<button type="button" class="btn btn--primary" data-send-wa>Buka &amp; Kirim via WhatsApp</button>';
+
+    ui.openModal({
+      eyebrow: 'Pengajuan Order · WhatsApp',
+      title: 'Kirim Pengajuan via WhatsApp',
+      subtitle: doc.noSurat || '',
+      size: 'lg',
+      closeOnBackdrop: true,
+      body: body,
+      footer: footer,
+      onMount: function (modal) {
+        var textEl = modal.querySelector('#procurement-wa-text');
+        var phoneEl = modal.querySelector('#procurement-wa-phone');
+        var counterEl = modal.querySelector('#procurement-wa-char-count');
+
+        function updateCount() {
+          if (counterEl) counterEl.textContent = (textEl ? String(textEl.value || '').length : 0) + ' karakter';
+        }
+        if (textEl) textEl.addEventListener('input', updateCount);
+        updateCount();
+
+        if (phoneEl) {
+          phoneEl.addEventListener('change', function () {
+            phoneEl.value = normalizeWhatsAppPhoneProcurement(phoneEl.value);
+            storeWaPhoneProcurement(phoneEl.value);
+          });
+        }
+
+        var pdfBtn = modal.querySelector('[data-pdf-noprice-wa]');
+        if (pdfBtn) {
+          pdfBtn.addEventListener('click', function () { printDocument(doc, { hidePrice: true }); });
+        }
+
+        var copyBtn = modal.querySelector('[data-copy-wa]');
+        if (copyBtn) {
+          copyBtn.addEventListener('click', function () {
+            var text = textEl ? String(textEl.value || '') : '';
+            if (!text) { ui.toast('Pesan WhatsApp masih kosong.', 'warning'); return; }
+            if (global.navigator && global.navigator.clipboard && typeof global.navigator.clipboard.writeText === 'function') {
+              global.navigator.clipboard.writeText(text).then(function () {
+                ui.toast('Pesan WhatsApp berhasil disalin.', 'success');
+              }).catch(function () {
+                fallbackCopyProcurementText(text);
+              });
+              return;
+            }
+            fallbackCopyProcurementText(text);
+          });
+        }
+
+        var sendBtn = modal.querySelector('[data-send-wa]');
+        if (sendBtn) {
+          sendBtn.addEventListener('click', function () {
+            var text = textEl ? String(textEl.value || '') : '';
+            if (!text) { ui.toast('Pesan WhatsApp masih kosong.', 'warning'); return; }
+            var normalized = normalizeWhatsAppPhoneProcurement(phoneEl ? phoneEl.value : '');
+            if (phoneEl) phoneEl.value = normalized;
+            storeWaPhoneProcurement(normalized);
+            var url = normalized
+              ? 'https://wa.me/' + encodeURIComponent(normalized) + '?text=' + encodeURIComponent(text)
+              : 'https://wa.me/?text=' + encodeURIComponent(text);
+            global.open(url, '_blank', 'noopener');
+          });
+        }
+      }
+    });
   }
 
   function triggerPrint(win) {
@@ -1434,13 +1652,13 @@
     global.setTimeout(fire, 800);
   }
 
-  function printDocument(doc) {
+  function printDocument(doc, options) {
     if (docStatus(doc) !== 'APPROVED') {
       ui.toast('Dokumen harus berstatus APPROVED sebelum dicetak.', 'warning');
       return;
     }
 
-    var html = buildPrintHtml(doc);
+    var html = buildPrintHtml(doc, options);
     var win = null;
 
     try {
@@ -1484,6 +1702,20 @@
 
   function onRowAction(event) {
     var target = event.target;
+
+    var waBtn = target.closest ? target.closest('[data-wa]') : null;
+    if (waBtn) {
+      var waDoc = findDoc(waBtn.getAttribute('data-wa'));
+      if (waDoc) openWhatsAppModal(waDoc);
+      return;
+    }
+
+    var noPriceBtn = target.closest ? target.closest('[data-print-noprice]') : null;
+    if (noPriceBtn) {
+      var noPriceDoc = findDoc(noPriceBtn.getAttribute('data-print-noprice'));
+      if (noPriceDoc) printDocument(noPriceDoc, { hidePrice: true });
+      return;
+    }
 
     var printBtn = target.closest ? target.closest('[data-print]') : null;
     if (printBtn) {
@@ -1577,4 +1809,18 @@
     mount: mount,
     refresh: function () { return load({ silent: true }); }
   });
+
+  WMS.procurement = WMS.procurement || {};
+  WMS.procurement.buildWhatsAppTextProcurement = buildWhatsAppTextProcurement;
+  WMS.procurement.buildPrintHtml = buildPrintHtml;
+  WMS.procurement.normalizeWhatsAppPhone = normalizeWhatsAppPhoneProcurement;
+  WMS.procurement.openWhatsAppModal = openWhatsAppModal;
+  WMS.procurement._test = {
+    buildWhatsAppTextProcurement: buildWhatsAppTextProcurement,
+    buildPrintHtml: buildPrintHtml,
+    buildPengajuanHtml: buildPengajuanHtml,
+    buildKesepakatanHtml: buildKesepakatanHtml,
+    normalizeWhatsAppPhone: normalizeWhatsAppPhoneProcurement,
+    openWhatsAppModal: openWhatsAppModal
+  };
 })(window);
