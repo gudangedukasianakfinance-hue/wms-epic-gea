@@ -36,6 +36,7 @@
   var ROLE_DITERIMA = ['STAFF', 'SUPERVISOR', 'SPV', 'HOD'];
 
   var state = {
+    root: null,
     entityCode: '',
     entity: null,
     jenisSaatIni: 'rekap-stok',
@@ -141,6 +142,50 @@
     }
   }
 
+  /**
+   * Resolver DOM yang mendukung dua mode:
+   * - standalone: seluruh dokumen laporan.html;
+   * - modul SPA: panel yang diberikan oleh mod-laporan.js.
+   * Dengan begitu ID laporan tidak perlu diubah dan pencarian selalu
+   * diprioritaskan ke panel aktif agar tidak bentrok dengan elemen lain.
+   */
+  function getRoot() {
+    return state.root && state.root.nodeType === 1 ? state.root : null;
+  }
+
+  function byId(id) {
+    var root = getRoot();
+    if (root && typeof root.querySelector === 'function') {
+      var scoped = root.querySelector('[id="' + String(id) + '"]');
+      if (scoped) return scoped;
+    }
+    return typeof document !== 'undefined' && document.getElementById
+      ? document.getElementById(id)
+      : null;
+  }
+
+  function queryOne(selector) {
+    var root = getRoot();
+    if (root && typeof root.querySelector === 'function') {
+      var scoped = root.querySelector(selector);
+      if (scoped) return scoped;
+    }
+    return typeof document !== 'undefined' && document.querySelector
+      ? document.querySelector(selector)
+      : null;
+  }
+
+  function queryAll(selector) {
+    var root = getRoot();
+    var scoped = root && typeof root.querySelectorAll === 'function'
+      ? root.querySelectorAll(selector)
+      : null;
+    if (scoped && scoped.length) return scoped;
+    return typeof document !== 'undefined' && document.querySelectorAll
+      ? document.querySelectorAll(selector)
+      : [];
+  }
+
   function escapeHtml(value) {
     return String(value === undefined || value === null ? '' : value)
       .replace(/&/g, '&amp;')
@@ -225,9 +270,9 @@
    * - Tanpa sesi  -> "Belum login" (merah) + tautan "Login Ulang" ke index.html.
    */
   function updateSessionBadge() {
-    var badge = document.getElementById('laporan-api-status');
-    var label = document.getElementById('laporan-api-status-label');
-    var loginLink = document.getElementById('laporan-login-link');
+    var badge = byId('laporan-api-status');
+    var label = byId('laporan-api-status-label');
+    var loginLink = byId('laporan-login-link');
     var session = resolveSessionData();
     var user = (session && session.user) || null;
 
@@ -283,12 +328,15 @@
 
     document.addEventListener('wms:session', function () {
       updateSessionBadge();
+      syncBasoTabVisibility();
     });
     document.addEventListener('wms:auth-ready', function () {
       updateSessionBadge();
+      syncBasoTabVisibility();
     });
     document.addEventListener('wms:logout', function () {
       updateSessionBadge();
+      syncBasoTabVisibility();
     });
   }
 
@@ -358,15 +406,21 @@
     var entity = code === 'EPIC' || code === 'GEA' ? code : 'EPIC';
     state.entityCode = entity;
     state.entity = (WMS.warehouses && WMS.warehouses[entity]) || null;
-    WMS.warehouseCode = entity;
-    WMS.entity = state.entity;
 
-    try {
-      if (global.document && global.document.body) {
-        global.document.body.setAttribute('data-warehouse', entity);
+    // Di mode modul SPA, pilihan entitas laporan tidak boleh mengubah
+    // WMS.warehouseCode / data-warehouse shell karena modul lain memakai
+    // konteks gudang dari sesi. Halaman standalone tetap memakai perilaku lama.
+    if (!getRoot()) {
+      WMS.warehouseCode = entity;
+      WMS.entity = state.entity;
+
+      try {
+        if (global.document && global.document.body) {
+          global.document.body.setAttribute('data-warehouse', entity);
+        }
+      } catch (error) {
+        // abaikan
       }
-    } catch (error) {
-      // abaikan
     }
 
     return entity;
@@ -412,6 +466,65 @@
 
   function canManageArchive() {
     return ROLE_DITERIMA.indexOf(getUserRole()) !== -1;
+  }
+
+  /**
+   * BASO membaca SO_DASHBOARD_SUMMARY yang hanya boleh diakses SUPERVISOR
+   * (termasuk SPV/HOD). STAFF tidak boleh melihat tab ini agar tidak
+   * mendapatkan error 403 dari backend.
+   */
+  function canViewBaso() {
+    return ['SUPERVISOR', 'SPV', 'HOD'].indexOf(getUserRole()) !== -1;
+  }
+
+  function syncBasoTabVisibility() {
+    var allowed = canViewBaso();
+    var tabs = queryAll('#laporan-tabs .laporan-tab');
+
+    Array.prototype.forEach.call(tabs, function (tab) {
+      if (tab.getAttribute('data-type') !== 'baso') return;
+      tab.hidden = !allowed;
+      tab.setAttribute('aria-hidden', allowed ? 'false' : 'true');
+    });
+
+    if (!allowed && state.jenisSaatIni === 'baso') {
+      state.jenisSaatIni = 'rekap-stok';
+      var fallback = queryOne('#laporan-tabs .laporan-tab[data-type="rekap-stok"]');
+
+      Array.prototype.forEach.call(tabs, function (tab) {
+        tab.classList.toggle('is-active', tab === fallback);
+      });
+
+      try {
+        global.localStorage.setItem(STORAGE_KEYS.JENIS, 'rekap-stok');
+      } catch (error) {
+        // abaikan
+      }
+    }
+
+    return allowed;
+  }
+
+  function setPreviewLoading(loading) {
+    var button = byId('laporan-preview-btn');
+    var spinner = byId('laporan-preview-spinner');
+
+    if (button) {
+      button.disabled = !!loading;
+      button.setAttribute('aria-busy', loading ? 'true' : 'false');
+    }
+
+    if (spinner) spinner.hidden = !loading;
+  }
+
+  function finishPreviewLoading(promise) {
+    return promise.then(function (value) {
+      setPreviewLoading(false);
+      return value;
+    }, function (error) {
+      setPreviewLoading(false);
+      throw error;
+    });
   }
 
   /**
@@ -465,9 +578,9 @@
    * ===================================================================== */
 
   function resolveSelectedEntity() {
-    var select = document.getElementById('laporan-entitas');
+    var select = byId('laporan-entitas');
     var value = select ? String(select.value || '').toUpperCase() : '';
-    var hidden = document.getElementById('laporan-entity-code');
+    var hidden = byId('laporan-entity-code');
 
     if (value === 'EPIC' || value === 'GEA') return value;
     if (state.entityCode === 'EPIC' || state.entityCode === 'GEA') return state.entityCode;
@@ -481,8 +594,8 @@
   }
 
   function setEntityOption(code) {
-    var select = document.getElementById('laporan-entitas');
-    var hidden = document.getElementById('laporan-entity-code');
+    var select = byId('laporan-entitas');
+    var hidden = byId('laporan-entity-code');
     var entity = applyEntityContext(code);
 
     if (select) select.value = entity;
@@ -496,7 +609,7 @@
   }
 
   function renderPeriodeOptions(activePeriod, archives) {
-    var select = document.getElementById('laporan-periode');
+    var select = byId('laporan-periode');
     if (!select) return;
 
     var previous = select.value;
@@ -548,7 +661,7 @@
   }
 
   WMS.laporan.loadArchiveList = function () {
-    var select = document.getElementById('laporan-periode');
+    var select = byId('laporan-periode');
 
     var entity = resolveSelectedEntity();
     setEntityOption(entity);
@@ -580,7 +693,7 @@
         log('Gagal memuat daftar arsip: ' + (error && error.message ? error.message : error));
         renderPeriodeOptions(getActivePeriodFromClient(), []);
 
-        var status = document.getElementById('laporan-periode-status');
+        var status = byId('laporan-periode-status');
         if (status) {
           status.textContent = 'Daftar arsip belum dapat dimuat. Menampilkan bulan berjalan saja.';
         }
@@ -604,7 +717,7 @@
    * ===================================================================== */
 
   function showBanner(html) {
-    var banner = document.getElementById('laporan-mode-banner');
+    var banner = byId('laporan-mode-banner');
     if (!banner) return;
 
     if (html) {
@@ -617,7 +730,7 @@
   }
 
   function renderPreviewHeader(periodeText) {
-    var header = document.getElementById('laporan-preview-header');
+    var header = byId('laporan-preview-header');
     if (!header) return;
 
     var entity = state.entity || {};
@@ -657,7 +770,7 @@
   }
 
   function renderTable(items) {
-    var table = document.getElementById('laporan-preview-table');
+    var table = byId('laporan-preview-table');
     if (!table) return;
 
     var jenis = JENIS_LAPORAN[state.jenisSaatIni] || { kolom: [] };
@@ -704,7 +817,7 @@
   }
 
   function renderKpi(items) {
-    var container = document.getElementById('laporan-preview-kpi');
+    var container = byId('laporan-preview-kpi');
     if (!container) return;
 
     var list = items || [];
@@ -809,8 +922,8 @@
   }
 
   function applyDateFilter(items) {
-    var dari = document.getElementById('laporan-tgl-dari');
-    var sampai = document.getElementById('laporan-tgl-sampai');
+    var dari = byId('laporan-tgl-dari');
+    var sampai = byId('laporan-tgl-sampai');
     var from = dari ? String(dari.value || '') : '';
     var to = sampai ? String(sampai.value || '') : '';
 
@@ -962,8 +1075,8 @@
   }
 
   function setPreviewActionsVisible(visible, itemCount) {
-    var actions = document.getElementById('laporan-preview-actions');
-    var csvButton = document.getElementById('laporan-unduh-csv');
+    var actions = byId('laporan-preview-actions');
+    var csvButton = byId('laporan-unduh-csv');
 
     if (actions) actions.hidden = !visible;
     if (csvButton) csvButton.disabled = !visible || !(itemCount > 0);
@@ -1013,7 +1126,7 @@
   function muatDataLive(periodeLabel) {
     var jenis = JENIS_LAPORAN[state.jenisSaatIni] || {};
     var route = jenis.route;
-    var table = document.getElementById('laporan-preview-table');
+    var table = byId('laporan-preview-table');
 
     renderPreviewHeader(periodeLabel || '');
     setPreviewActionsVisible(false, 0);
@@ -1031,7 +1144,7 @@
     var params = { entity: state.entityCode, warehouse: state.entityCode };
 
     if (state.jenisSaatIni === 'mutasi') {
-      var skuInput = document.getElementById('laporan-filter-sku');
+      var skuInput = byId('laporan-filter-sku');
       if (skuInput && String(skuInput.value || '').trim()) {
         params.kodeSku = String(skuInput.value).trim();
       }
@@ -1070,7 +1183,7 @@
   }
 
   WMS.laporan.tampilkanPratinjau = function () {
-    var select = document.getElementById('laporan-periode');
+    var select = byId('laporan-periode');
     var selectedValue = select ? String(select.value || 'active') : 'active';
     var selectedOption = select && select.options[select.selectedIndex]
       ? select.options[select.selectedIndex]
@@ -1078,6 +1191,7 @@
 
     var entity = resolveSelectedEntity();
     setEntityOption(entity);
+    setPreviewLoading(true);
 
     if (isArchiveValue(selectedValue)) {
       state.isArchiveMode = true;
@@ -1098,7 +1212,7 @@
 
       renderPreviewHeader(label);
 
-      var table = document.getElementById('laporan-preview-table');
+      var table = byId('laporan-preview-table');
       if (table) {
         table.innerHTML = '<table><tbody><tr><td class="laporan-preview__table__empty">Sedang memuat data arsip…</td></tr></tbody></table>';
       }
@@ -1108,11 +1222,11 @@
       var periode = selectedOption ? String(selectedOption.getAttribute('data-periode') || '') : '';
       if (!periode) periode = selectedValue.slice('archive:'.length);
 
-      var dariInput = document.getElementById('laporan-tgl-dari');
-      var sampaiInput = document.getElementById('laporan-tgl-sampai');
-      var skuInput = document.getElementById('laporan-filter-sku');
+      var dariInput = byId('laporan-tgl-dari');
+      var sampaiInput = byId('laporan-tgl-sampai');
+      var skuInput = byId('laporan-filter-sku');
 
-      return requestApi('ARCHIVE_PREVIEW', {
+      return finishPreviewLoading(requestApi('ARCHIVE_PREVIEW', {
         periode: periode,
         entity: entity,
         jenis: state.jenisSaatIni,
@@ -1156,7 +1270,7 @@
               + '</td></tr></tbody></table>';
           }
           return [];
-        });
+        }));
     }
 
     state.isArchiveMode = false;
@@ -1171,7 +1285,7 @@
       activeLabel = 'Periode Aktif — ' + activePeriod.label;
     }
 
-    return muatDataLive(activeLabel || activePeriod.label || '');
+    return finishPreviewLoading(muatDataLive(activeLabel || activePeriod.label || ''));
   };
 
   /* ========================================================================
@@ -1228,7 +1342,7 @@
     ];
 
     map.forEach(function (entry) {
-      var input = document.getElementById(entry[0]);
+      var input = byId(entry[0]);
       if (input) input.value = entry[1] || '';
     });
   }
@@ -1240,7 +1354,7 @@
   }
 
   function renderTTD() {
-    var container = document.getElementById('laporan-ttd-preview');
+    var container = byId('laporan-ttd-preview');
     if (!container) return;
 
     var data = mergeTTD(readTTDStore());
@@ -1301,7 +1415,7 @@
 
   WMS.laporan.simpanTTD = function () {
     function valueOf(id) {
-      var input = document.getElementById(id);
+      var input = byId(id);
       return input ? String(input.value || '').trim() : '';
     }
 
@@ -1339,12 +1453,12 @@
       log('Pengaturan TTD disimpan.');
     }
 
-    readImageFile(document.getElementById('ttd-pengaju-gambar'), function (dataUrl) {
+    readImageFile(byId('ttd-pengaju-gambar'), function (dataUrl) {
       if (dataUrl) next.pengaju.gambar = dataUrl;
       done();
     });
 
-    readImageFile(document.getElementById('ttd-hod-gambar'), function (dataUrl) {
+    readImageFile(byId('ttd-hod-gambar'), function (dataUrl) {
       if (dataUrl) next.hod.gambar = dataUrl;
       done();
     });
@@ -1355,7 +1469,7 @@
     data.pengaju.gambar = '';
     writeTTDStore(data);
 
-    var input = document.getElementById('ttd-pengaju-gambar');
+    var input = byId('ttd-pengaju-gambar');
     if (input) input.value = '';
     renderTTD();
   };
@@ -1365,7 +1479,7 @@
     data.hod.gambar = '';
     writeTTDStore(data);
 
-    var input = document.getElementById('ttd-hod-gambar');
+    var input = byId('ttd-hod-gambar');
     if (input) input.value = '';
     renderTTD();
   };
@@ -1380,7 +1494,7 @@
 
     applyTTDDefaults();
 
-    var modal = document.getElementById('laporan-ttd-modal');
+    var modal = byId('laporan-ttd-modal');
     if (modal) {
       modal.classList.add('is-open');
       modal.setAttribute('aria-hidden', 'false');
@@ -1388,7 +1502,7 @@
   };
 
   WMS.laporan.tutupPengaturanTTD = function () {
-    var modal = document.getElementById('laporan-ttd-modal');
+    var modal = byId('laporan-ttd-modal');
     if (modal) {
       modal.classList.remove('is-open');
       modal.setAttribute('aria-hidden', 'true');
@@ -1406,7 +1520,7 @@
 
     state.jenisSaatIni = type;
 
-    var tabs = document.querySelectorAll('#laporan-tabs .laporan-tab');
+    var tabs = queryAll('#laporan-tabs .laporan-tab');
     Array.prototype.forEach.call(tabs, function (tab) {
       tab.classList.toggle('is-active', tab === button);
     });
@@ -1421,7 +1535,7 @@
   };
 
   function bindModalClose() {
-    var buttons = document.querySelectorAll('[data-ttd-close]');
+    var buttons = queryAll('[data-ttd-close]');
     Array.prototype.forEach.call(buttons, function (button) {
       if (button.getAttribute('data-bound') === '1') return;
       button.setAttribute('data-bound', '1');
@@ -1431,8 +1545,18 @@
     });
   }
 
-  WMS.laporan.init = function () {
-    if (state.initialized) return;
+  WMS.laporan.init = function (options) {
+    var config = options || {};
+
+    if (state.initialized && !config.force) {
+      return Promise.resolve(state.archives);
+    }
+
+    if (config.root && config.root.nodeType === 1) {
+      state.root = config.root;
+    } else if (!config.root) {
+      state.root = null;
+    }
 
     state.initialized = true;
 
@@ -1463,14 +1587,15 @@
 
     if (savedJenis && JENIS_LAPORAN[savedJenis]) {
       state.jenisSaatIni = savedJenis;
-      var activeTab = document.querySelector('#laporan-tabs .laporan-tab[data-type="' + savedJenis + '"]');
+      var activeTab = queryOne('#laporan-tabs .laporan-tab[data-type="' + savedJenis + '"]');
       if (activeTab) {
-        Array.prototype.forEach.call(document.querySelectorAll('#laporan-tabs .laporan-tab'), function (tab) {
+        Array.prototype.forEach.call(queryAll('#laporan-tabs .laporan-tab'), function (tab) {
           tab.classList.toggle('is-active', tab === activeTab);
         });
       }
     }
 
+    syncBasoTabVisibility();
     applyTTDDefaults();
     renderTTD();
     bindModalClose();
@@ -1478,7 +1603,7 @@
 
     return WMS.laporan.loadArchiveList().then(function () {
       if (state.archives.length === 0) {
-        var status = document.getElementById('laporan-periode-status');
+        var status = byId('laporan-periode-status');
         if (status) {
           status.textContent = 'Belum ada arsip bulanan. Menampilkan bulan berjalan.';
         }
@@ -1490,6 +1615,17 @@
   /* ========================================================================
    * Ekspor helper untuk unit test & integrasi laporan
    * ===================================================================== */
+
+  /**
+   * Dipakai modul SPA saat logout/remount: panel mungkin sudah dikosongkan
+   * oleh core-router, sehingga state initialized perlu direset.
+   */
+  WMS.laporan.reset = function () {
+    state.initialized = false;
+    state.root = null;
+    state.loaded = false;
+    state.data = [];
+  };
 
   WMS.laporan.buildBasoItems = buildBasoItems;
   WMS.laporan.buildCsvContent = buildCsvContent;
@@ -1506,18 +1642,27 @@
    * ===================================================================== */
 
   if (typeof document !== 'undefined') {
-    // Skrip dimuat di akhir body: tetapkan konteks entitas sebelum
-    // core-router boot (DOMContentLoaded) memanggil auth.init().
-    applyEntityContext(resolveContextEntity());
     bindSessionEvents();
     updateSessionBadge();
 
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', function () {
+    // Halaman standalone (laporan.html) melakukan auto-init. Di SPA,
+    // js/mod-laporan.js yang memanggil init({ root: panel }) setelah panel
+    // modul dirender agar tidak ada inisialisasi sebelum DOM tersedia.
+    var standalone = document.body && document.body.classList &&
+      document.body.classList.contains('laporan-shell');
+
+    if (standalone) {
+      // Skrip dimuat di akhir body: tetapkan konteks entitas sebelum
+      // core-router boot (DOMContentLoaded) memanggil auth.init().
+      applyEntityContext(resolveContextEntity());
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', function () {
+          WMS.laporan.init();
+        });
+      } else {
         WMS.laporan.init();
-      });
-    } else {
-      WMS.laporan.init();
+      }
     }
   }
 })(window);

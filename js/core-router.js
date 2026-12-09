@@ -1229,7 +1229,7 @@
    * ---------------------------------------------------------------------- */
 
   /* Urutan resmi modul pada shell; dipakai untuk fallback deep-link. */
-  var MODULE_ORDER = ['inbound', 'outbound', 'inventory', 'procurement', 'opname', 'users'];
+  var MODULE_ORDER = ['inbound', 'outbound', 'inventory', 'procurement', 'opname', 'laporan', 'users'];
 
   function registerModule(definition) {
     if (!definition || !definition.id) return null;
@@ -1402,6 +1402,7 @@
 
     state.activeModule = id;
     WMS.activeModule = id;
+    if (document.body) document.body.setAttribute('data-active-module', id);
     setActiveNav(id);
     setPageTitle(def);
 
@@ -1481,6 +1482,7 @@
     state.session = null;
     WMS.session = null;
     resetModules();
+    if (document.body) document.body.removeAttribute('data-active-module');
     setPageTitle(null);
     setActiveNav('');
     syncHrNav();
