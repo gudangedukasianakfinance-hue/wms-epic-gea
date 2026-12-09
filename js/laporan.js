@@ -30,7 +30,8 @@
   var STORAGE_KEYS = {
     TTD: 'wms.laporan.ttd.v1',
     ENTITAS: 'wms.laporan.entitas.v1',
-    JENIS: 'wms.laporan.jenis.v1'
+    JENIS: 'wms.laporan.jenis.v1',
+    WA_PHONE: 'wms.laporan.wa.phone.v1'
   };
 
   var ROLE_DITERIMA = ['STAFF', 'SUPERVISOR', 'SPV', 'HOD'];
@@ -140,6 +141,22 @@
     } catch (error) {
       // abaikan kegagalan logging
     }
+  }
+
+  function toast(message, type) {
+    try {
+      if (WMS.ui && typeof WMS.ui.toast === 'function') {
+        WMS.ui.toast(message, type || 'info');
+        return;
+      }
+    } catch (error) {}
+    try {
+      if (type === 'danger' || type === 'warning') {
+        if (global.alert) global.alert(String(message || ''));
+        return;
+      }
+      log(String(message || ''));
+    } catch (error2) {}
   }
 
   /**
@@ -515,6 +532,7 @@
     }
 
     if (spinner) spinner.hidden = !loading;
+    if (loading) setWhatsAppReady(0);
   }
 
   function finishPreviewLoading(promise) {
@@ -816,46 +834,39 @@
     }).join('');
   }
 
-  function renderKpi(items) {
-    var container = byId('laporan-preview-kpi');
-    if (!container) return;
-
-    var list = items || [];
+  function buildKpiMetrics(items, jenisKey) {
+    var list = Array.isArray(items) ? items : [];
+    var jenis = jenisKey || state.jenisSaatIni;
     var metrics = [];
 
-    if (state.jenisSaatIni === 'rekap-stok') {
+    if (jenis === 'rekap-stok') {
       var totalAktif = 0;
       var totalKarantina = 0;
-
       list.forEach(function (item) {
         totalAktif += toNumber(item.Stok_Aktif);
         totalKarantina += toNumber(item.Stok_Karantina);
       });
-
       metrics = [
         { label: 'Total SKU', value: list.length },
         { label: 'Total Stok Aktif', value: totalAktif },
         { label: 'Total Stok Karantina', value: totalKarantina }
       ];
-    } else if (state.jenisSaatIni === 'mutasi') {
+    } else if (jenis === 'mutasi') {
       var masuk = 0;
       var keluar = 0;
-
       list.forEach(function (item) {
         masuk += toNumber(item.Qty_Masuk);
         keluar += toNumber(item.Qty_Keluar);
       });
-
       metrics = [
         { label: 'Total Mutasi', value: list.length },
         { label: 'Qty Masuk', value: masuk },
         { label: 'Qty Keluar', value: keluar }
       ];
-    } else if (state.jenisSaatIni === 'outbound') {
+    } else if (jenis === 'outbound') {
       var orders = {};
       var delivered = 0;
       var onTime = 0;
-
       list.forEach(function (item) {
         var key = String(item.No_DO || item.ID_Outbound || '').toUpperCase();
         if (key) orders[key] = true;
@@ -864,16 +875,14 @@
         if (status === 'DELIVERED' || status === 'COMPLETED' || status === 'TERKIRIM') delivered++;
         if (otd === 'ONTIME' || otd === 'ON_TIME' || otd === 'TEPAT WAKTU') onTime++;
       });
-
       metrics = [
         { label: 'Total Order', value: Object.keys(orders).length },
         { label: 'Baris Terkirim', value: delivered },
         { label: 'Baris Tepat Waktu', value: onTime }
       ];
-    } else if (state.jenisSaatIni === 'inbound') {
+    } else if (jenis === 'inbound') {
       var pending = 0;
       var selesai = 0;
-
       list.forEach(function (item) {
         var status = String(item.Status_Inbound || '').toUpperCase();
         if (status === 'PUTAWAY_COMPLETED' || status === 'QC_COMPLETED' || status === 'RECEIVED' || status === 'COMPLETED') {
@@ -882,19 +891,16 @@
           pending++;
         }
       });
-
       metrics = [
         { label: 'Total Penerimaan', value: list.length },
         { label: 'Selesai', value: selesai },
         { label: 'Belum Selesai', value: pending }
       ];
-    } else if (state.jenisSaatIni === 'baso') {
+    } else if (jenis === 'baso') {
       var selisih = 0;
-
       list.forEach(function (item) {
         if (toNumber(item.Selisih) !== 0) selisih++;
       });
-
       metrics = [
         { label: 'Total Item Diperiksa', value: list.length },
         { label: 'Item Berselisih', value: selisih }
@@ -902,8 +908,13 @@
     } else {
       metrics = [{ label: 'Total Baris Data', value: list.length }];
     }
+    return metrics;
+  }
 
-    container.innerHTML = buildKpiCards(metrics);
+  function renderKpi(items) {
+    var container = byId('laporan-preview-kpi');
+    if (!container) return;
+    container.innerHTML = buildKpiCards(buildKpiMetrics(items, state.jenisSaatIni));
   }
 
   function getItemDate(item) {
@@ -1074,12 +1085,120 @@
     return 'LAPORAN-' + slug + '-' + (state.entityCode || 'ENTITAS') + '-' + stamp + '.csv';
   }
 
+  function normalizeWhatsAppPhone(value) {
+    var digits = String(value === undefined || value === null ? '' : value).replace(/\D+/g, '');
+    if (!digits) return '';
+    if (digits.indexOf('0') === 0) return '62' + digits.slice(1);
+    if (digits.indexOf('62') === 0) return digits;
+    if (digits.indexOf('8') === 0) return '62' + digits;
+    return digits;
+  }
+
+  function formatPeriodeLabel() {
+    var select = byId('laporan-periode');
+    var option = select && select.options && select.selectedIndex >= 0 ? select.options[select.selectedIndex] : null;
+    var period = option ? String(option.textContent || '').trim() : '';
+    var dari = byId('laporan-tgl-dari');
+    var sampai = byId('laporan-tgl-sampai');
+    var from = dari ? String(dari.value || '') : '';
+    var to = sampai ? String(sampai.value || '') : '';
+    var range = (from || to) ? ((from || '-') + ' s/d ' + (to || '-')) : '';
+    if (period && range) return period + ' | Rentang: ' + range;
+    return period || range || '-';
+  }
+
+  function buildWhatsAppText(items, jenisKey, meta) {
+    var list = Array.isArray(items) ? items : [];
+    var key = String(jenisKey || state.jenisSaatIni || 'rekap-stok');
+    var jenis = JENIS_LAPORAN[key] || { nama: key };
+    var info = meta || {};
+    var entityCode = String(info.entityCode || state.entityCode || '').toUpperCase();
+    var entityName = String(info.entityName || (entityCode === 'EPIC' ? 'CV EPIC' : (entityCode === 'GEA' ? 'PT GEA' : entityCode)) || 'Gudang');
+    var periodLabel = String(info.periodLabel || formatPeriodeLabel() || '-');
+    var nowLabel = formatTanggalIndonesia(new Date(), 'WITA');
+    var metrics = buildKpiMetrics(list, key);
+    var lines = [];
+
+    lines.push('*LAPORAN OPERASIONAL GUDANG — ' + entityName.toUpperCase() + '*');
+    lines.push('Jenis: *' + (jenis.nama || key) + '*');
+    lines.push('Periode: ' + periodLabel);
+    lines.push('Dibuat: ' + nowLabel);
+    if (info.isArchiveMode || state.isArchiveMode) lines.push('Mode: Arsip Read-Only');
+    lines.push('');
+    lines.push('*Ringkasan KPI*');
+    metrics.forEach(function (metric) {
+      lines.push('- ' + metric.label + ': ' + metric.value);
+    });
+
+    lines.push('');
+    lines.push('*Rincian (' + Math.min(list.length, 15) + ' dari ' + list.length + ' baris)*');
+
+    var detailLines = [];
+    if (key === 'rekap-stok') {
+      list.slice().sort(function (a, b) {
+        return toNumber(a.Stok_Aktif) - toNumber(b.Stok_Aktif);
+      }).slice(0, 15).forEach(function (item, idx) {
+        detailLines.push((idx + 1) + '. ' + (item.Kode_SKU || '-') + ' | ' + (item.Nama_Barang || '-') + ' | Aktif: ' + toNumber(item.Stok_Aktif) + ' | Karantina: ' + toNumber(item.Stok_Karantina) + (item.Lokasi_Rak ? ' | Rak: ' + item.Lokasi_Rak : ''));
+      });
+    } else if (key === 'mutasi') {
+      list.slice(0, 15).forEach(function (item, idx) {
+        detailLines.push((idx + 1) + '. ' + (item.Tanggal || '-') + ' | ' + (item.Kode_SKU || '-') + ' | ' + (item.Jenis_Transaksi || '-') + ' | Masuk: ' + toNumber(item.Qty_Masuk) + ' | Keluar: ' + toNumber(item.Qty_Keluar) + ' | Saldo: ' + toNumber(item.Saldo_Akhir));
+      });
+    } else if (key === 'outbound') {
+      list.slice(0, 15).forEach(function (item, idx) {
+        detailLines.push((idx + 1) + '. ' + (item.No_DO || '-') + ' | ' + (item.Tujuan_Customer || '-') + ' | ' + (item.Kode_SKU || '-') + ' | Qty: ' + toNumber(item.Qty) + ' | Kirim: ' + (item.Status_Kirim || '-') + ' | OTD: ' + (item.Status_OTD || '-'));
+      });
+    } else if (key === 'inbound') {
+      list.slice(0, 15).forEach(function (item, idx) {
+        detailLines.push((idx + 1) + '. ' + (item.ID_Inbound || '-') + ' | ' + (item.Tanggal || '-') + ' | ' + (item.Supplier || '-') + ' | ' + (item.Kode_SKU || '-') + ' | Qty: ' + toNumber(item.Qty_RCV || item.Qty_Terima) + ' | Status: ' + (item.Status_Inbound || '-'));
+      });
+    } else if (key === 'baso') {
+      var basoItems = list.filter(function (item) { return toNumber(item.Selisih) !== 0; });
+      var source = basoItems.length ? basoItems : list;
+      source.slice(0, 15).forEach(function (item, idx) {
+        var sel = toNumber(item.Selisih);
+        var sign = sel > 0 ? '+' : '';
+        detailLines.push((idx + 1) + '. ' + (item.Tanggal_SO || '-') + ' | ' + (item.Kode_SKU || '-') + ' | ' + (item.Nama_Barang || '-') + ' | Sistem: ' + toNumber(item.Stok_Sistem) + ' | Fisik: ' + toNumber(item.Stok_Fisik) + ' | Selisih: ' + sign + sel);
+      });
+      if (!basoItems.length) detailLines.unshift('Tidak ada item berselisih. Contoh data:');
+    } else {
+      list.slice(0, 15).forEach(function (item, idx) {
+        detailLines.push((idx + 1) + '. ' + JSON.stringify(item));
+      });
+    }
+
+    if (!detailLines.length) detailLines.push('- Tidak ada data.');
+    lines = lines.concat(detailLines);
+    if (list.length > 15) lines.push('... dan ' + (list.length - 15) + ' baris lainnya.');
+    lines.push('');
+    lines.push('_Dikirim dari WMS Terpadu. Gunakan fitur Unduh CSV untuk rincian lengkap._');
+    return lines.join('\n');
+  }
+
+  function setWhatsAppReady(itemCount) {
+    var btn = byId('laporan-wa-btn');
+    if (!btn) return;
+    var ready = Number(itemCount) > 0;
+    btn.disabled = !ready;
+    btn.setAttribute('aria-disabled', ready ? 'false' : 'true');
+    btn.title = ready ? 'Buka pratinjau pesan WhatsApp' : 'Tampilkan pratinjau data terlebih dahulu';
+  }
+
+  function updateWaCharCount() {
+    var text = byId('laporan-wa-text');
+    var counter = byId('laporan-wa-char-count');
+    if (!counter) return;
+    var len = text ? String(text.value || '').length : 0;
+    counter.textContent = len + ' karakter';
+  }
+
   function setPreviewActionsVisible(visible, itemCount) {
     var actions = byId('laporan-preview-actions');
     var csvButton = byId('laporan-unduh-csv');
 
     if (actions) actions.hidden = !visible;
     if (csvButton) csvButton.disabled = !visible || !(itemCount > 0);
+    setWhatsAppReady(visible ? (itemCount || 0) : 0);
   }
 
   WMS.laporan.cetak = function () {
@@ -1509,6 +1628,91 @@
     }
   };
 
+  function getStoredWaPhone() {
+    try { return String(global.localStorage.getItem(STORAGE_KEYS.WA_PHONE) || ''); } catch (error) { return ''; }
+  }
+
+  function storeWaPhone(value) {
+    try { global.localStorage.setItem(STORAGE_KEYS.WA_PHONE, String(value || '')); } catch (error) {}
+  }
+
+  WMS.laporan.bukaModalWhatsApp = function () {
+    var items = Array.isArray(state.data) ? state.data : [];
+    if (!items.length) {
+      toast('Tampilkan pratinjau data terlebih dahulu sebelum mengirim WhatsApp.', 'warning');
+      return;
+    }
+    var modal = byId('laporan-wa-modal');
+    var textEl = byId('laporan-wa-text');
+    var phoneEl = byId('laporan-wa-phone');
+    var message = buildWhatsAppText(items, state.jenisSaatIni, {
+      entityCode: state.entityCode,
+      periodLabel: formatPeriodeLabel(),
+      isArchiveMode: state.isArchiveMode
+    });
+    if (textEl) textEl.value = message;
+    if (phoneEl && !String(phoneEl.value || '').trim()) phoneEl.value = getStoredWaPhone();
+    updateWaCharCount();
+    if (modal) {
+      modal.classList.add('is-open');
+      modal.setAttribute('aria-hidden', 'false');
+    }
+  };
+
+  WMS.laporan.tutupModalWhatsApp = function () {
+    var modal = byId('laporan-wa-modal');
+    if (modal) {
+      modal.classList.remove('is-open');
+      modal.setAttribute('aria-hidden', 'true');
+    }
+  };
+
+  WMS.laporan.salinPesanWhatsApp = function () {
+    var textEl = byId('laporan-wa-text');
+    var text = textEl ? String(textEl.value || '') : '';
+    if (!text) { toast('Pesan WhatsApp masih kosong.', 'warning'); return; }
+    if (global.navigator && global.navigator.clipboard && typeof global.navigator.clipboard.writeText === 'function') {
+      global.navigator.clipboard.writeText(text).then(function () {
+        toast('Pesan WhatsApp berhasil disalin.', 'success');
+      }).catch(function () {
+        fallbackCopyText(text);
+      });
+      return;
+    }
+    fallbackCopyText(text);
+  };
+
+  function fallbackCopyText(text) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', 'readonly');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      toast(ok ? 'Pesan WhatsApp berhasil disalin.' : 'Gagal menyalin pesan.', ok ? 'success' : 'danger');
+    } catch (error) {
+      toast('Gagal menyalin pesan WhatsApp.', 'danger');
+    }
+  }
+
+  WMS.laporan.kirimWhatsApp = function () {
+    var textEl = byId('laporan-wa-text');
+    var phoneEl = byId('laporan-wa-phone');
+    var text = textEl ? String(textEl.value || '') : '';
+    if (!text) { toast('Pesan WhatsApp masih kosong.', 'warning'); return; }
+    var normalized = normalizeWhatsAppPhone(phoneEl ? phoneEl.value : '');
+    if (phoneEl) phoneEl.value = normalized;
+    storeWaPhone(normalized);
+    var url = normalized
+      ? 'https://wa.me/' + encodeURIComponent(normalized) + '?text=' + encodeURIComponent(text)
+      : 'https://wa.me/?text=' + encodeURIComponent(text);
+    global.open(url, '_blank', 'noopener');
+  };
+
   /* ========================================================================
    * Jenis laporan & inisialisasi
    * ===================================================================== */
@@ -1519,6 +1723,7 @@
     if (!type || !JENIS_LAPORAN[type]) return;
 
     state.jenisSaatIni = type;
+    setWhatsAppReady(0);
 
     var tabs = queryAll('#laporan-tabs .laporan-tab');
     Array.prototype.forEach.call(tabs, function (tab) {
@@ -1543,6 +1748,56 @@
         WMS.laporan.tutupPengaturanTTD();
       });
     });
+
+    var waButtons = queryAll('[data-wa-close]');
+    Array.prototype.forEach.call(waButtons, function (button) {
+      if (button.getAttribute('data-bound') === '1') return;
+      button.setAttribute('data-bound', '1');
+      button.addEventListener('click', function () {
+        WMS.laporan.tutupModalWhatsApp();
+      });
+    });
+  }
+
+  function bindWhatsAppUi() {
+    var waBtn = byId('laporan-wa-btn');
+    if (waBtn && waBtn.getAttribute('data-bound') !== '1') {
+      waBtn.setAttribute('data-bound', '1');
+      waBtn.addEventListener('click', function () {
+        WMS.laporan.bukaModalWhatsApp();
+      });
+    }
+
+    var copyBtn = byId('laporan-wa-copy');
+    if (copyBtn && copyBtn.getAttribute('data-bound') !== '1') {
+      copyBtn.setAttribute('data-bound', '1');
+      copyBtn.addEventListener('click', function () { WMS.laporan.salinPesanWhatsApp(); });
+    }
+
+    var sendBtn = byId('laporan-wa-send');
+    if (sendBtn && sendBtn.getAttribute('data-bound') !== '1') {
+      sendBtn.setAttribute('data-bound', '1');
+      sendBtn.addEventListener('click', function () { WMS.laporan.kirimWhatsApp(); });
+    }
+
+    var textEl = byId('laporan-wa-text');
+    if (textEl && textEl.getAttribute('data-bound') !== '1') {
+      textEl.setAttribute('data-bound', '1');
+      textEl.addEventListener('input', updateWaCharCount);
+    }
+
+    var phoneEl = byId('laporan-wa-phone');
+    if (phoneEl && phoneEl.getAttribute('data-bound') !== '1') {
+      phoneEl.setAttribute('data-bound', '1');
+      phoneEl.value = getStoredWaPhone();
+      phoneEl.addEventListener('change', function () {
+        phoneEl.value = normalizeWhatsAppPhone(phoneEl.value);
+        storeWaPhone(phoneEl.value);
+      });
+    }
+
+    setWhatsAppReady(Array.isArray(state.data) ? state.data.length : 0);
+    updateWaCharCount();
   }
 
   WMS.laporan.init = function (options) {
@@ -1599,6 +1854,7 @@
     applyTTDDefaults();
     renderTTD();
     bindModalClose();
+    bindWhatsAppUi();
     log('init selesai untuk entitas ' + entity + '.');
 
     return WMS.laporan.loadArchiveList().then(function () {
@@ -1630,11 +1886,16 @@
   WMS.laporan.buildBasoItems = buildBasoItems;
   WMS.laporan.buildCsvContent = buildCsvContent;
   WMS.laporan.parseDetailJson = parseDetailJson;
+  WMS.laporan.buildWhatsAppText = buildWhatsAppText;
+  WMS.laporan.normalizeWhatsAppPhone = normalizeWhatsAppPhone;
   WMS.laporan._test = {
     jenisLaporan: JENIS_LAPORAN,
     buildBasoItems: buildBasoItems,
     buildCsvContent: buildCsvContent,
-    parseDetailJson: parseDetailJson
+    parseDetailJson: parseDetailJson,
+    buildWhatsAppText: buildWhatsAppText,
+    normalizeWhatsAppPhone: normalizeWhatsAppPhone,
+    buildKpiMetrics: buildKpiMetrics
   };
 
   /* ========================================================================

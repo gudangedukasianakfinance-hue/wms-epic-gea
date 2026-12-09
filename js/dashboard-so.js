@@ -11,7 +11,7 @@
   }
 
   var role = String(raw && raw.user && raw.user.role || '').toUpperCase();
-  var allowed = ['SUPERVISOR', 'SPV', 'HOD'].indexOf(role) >= 0;
+  var allowed = ['SPV', 'HOD'].indexOf(role) >= 0;
   function operationalPage() {
     var code = String(raw && raw.warehouse || raw && raw.user && raw.user.aksesGudang || '').toUpperCase();
     return code === 'GEA' ? 'pt-gea.html' : 'cv-epic.html';

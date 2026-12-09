@@ -105,7 +105,7 @@
                 <span class="spinner" id="laporan-preview-spinner" aria-hidden="true" hidden></span>
                 Tampilkan Pratinjau
               </button>
-              <button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" id="laporan-wa-btn" data-slot="whatsapp" aria-disabled="true" title="Integrasi WhatsApp tersedia pada tahap berikutnya" disabled>
+              <button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" id="laporan-wa-btn" data-slot="whatsapp" aria-disabled="true" title="Tampilkan pratinjau data terlebih dahulu" disabled>
                 Kirim via WhatsApp
               </button>
             </div>
@@ -161,6 +161,34 @@
           <div class="laporan-ttd" id="laporan-ttd-preview" aria-live="polite"></div>
         </section>
       </main>
+    </div>
+  </div>
+
+  <!-- Modal WhatsApp -->
+  <div id="laporan-wa-modal" class="modal-backdrop" aria-hidden="true" role="dialog" aria-modal="true">
+    <div class="modal login-modal" role="dialog" aria-modal="true" aria-labelledby="wa-modal-title">
+      <div class="modal__header">
+        <h2 id="wa-modal-title">Kirim Laporan via WhatsApp</h2>
+        <button type="button" class="icon-btn modal__close" data-wa-close aria-label="Tutup"></button>
+      </div>
+      <div class="modal__body">
+        <p class="muted" style="margin:0 0 12px;font-size:12px;">Pratinjau pesan sebelum dikirim. Anda dapat mengedit teks dan mengisi nomor tujuan (opsional).</p>
+        <label class="field" for="laporan-wa-phone">
+          <span class="field__label">Nomor WhatsApp Tujuan (opsional)</span>
+          <input type="tel" class="input" id="laporan-wa-phone" placeholder="0812xxxxxxxx" autocomplete="tel">
+          <span class="field__hint">Nomor diawali 0 akan dinormalisasi menjadi 62. Kosongkan untuk membuka WhatsApp tanpa nomor tujuan.</span>
+        </label>
+        <label class="field" for="laporan-wa-text" style="margin-top:12px;">
+          <span class="field__label">Pratinjau Pesan</span>
+          <textarea class="input laporan-wa-text" id="laporan-wa-text" rows="14" style="min-height:240px;resize:vertical;font-family:inherit;line-height:1.5;"></textarea>
+        </label>
+        <div class="laporan-wa-meta"><span id="laporan-wa-char-count">0 karakter</span><span class="muted">Cek kembali sebelum mengirim.</span></div>
+      </div>
+      <div class="modal__footer" style="justify-content:flex-end;gap:12px;flex-wrap:wrap;">
+        <button type="button" class="btn btn--ghost" data-wa-close>Batal</button>
+        <button type="button" class="btn btn--secondary" id="laporan-wa-copy">Salin Teks</button>
+        <button type="button" class="btn btn--primary" id="laporan-wa-send">Buka &amp; Kirim via WhatsApp</button>
+      </div>
     </div>
   </div>
 

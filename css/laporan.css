@@ -213,6 +213,19 @@
     .laporan-preview__table tbody tr { page-break-inside: avoid; }
     .laporan-preview__table tbody tr:hover { background: var(--surface-muted); }
 
+    /* --- WhatsApp Modal --- */
+    .laporan-wa-text { width: 100%; min-width: 0; }
+    .laporan-wa-meta {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 8px;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    #laporan-wa-modal .modal__body { padding-top: 4px; }
+    #laporan-wa-modal .field__hint { display: block; margin-top: 4px; font-size: 11px; color: var(--text-muted); line-height: 1.45; }
+
     /* --- Print-Specific Styles --- */
     @media print {
       @page { margin: 12mm; }

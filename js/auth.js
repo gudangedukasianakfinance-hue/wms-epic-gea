@@ -114,6 +114,30 @@
     if (el) el.textContent = value;
   }
 
+  /**
+   * Monitoring SO/HR hanya untuk role eksplisit SPV dan HOD.
+   * Perbandingan rank tidak dipakai karena SUPERVISOR berada pada rank yang
+   * sama dengan SPV/HOD namun tidak boleh melihat menu monitoring.
+   *
+   * @param {string} [role] Role opsional; default dari sesi aktif.
+   * @return {boolean} True hanya untuk SPV/HOD.
+   */
+  function isMonitoringViewer(role) {
+    var value = String(
+      role || (session && session.user && session.user.role) || ''
+    ).toUpperCase();
+    return value === 'SPV' || value === 'HOD';
+  }
+
+  function roleAllowedByList(role, list) {
+    var normalized = String(role || '').toUpperCase();
+    var allowed = String(list || '')
+      .split(',')
+      .map(function (item) { return String(item || '').trim().toUpperCase(); })
+      .filter(function (item) { return !!item; });
+    return allowed.indexOf(normalized) !== -1;
+  }
+
   function applySessionToUi() {
     var user = session && session.user ? session.user : {};
     var role = String(user.role || '').toUpperCase();
@@ -144,6 +168,14 @@
       el.setAttribute('aria-hidden', allowed ? 'false' : 'true');
     });
 
+    // Allowlist role eksplisit: dipakai menu yang tidak boleh memakai
+    // perbandingan rank (mis. Monitoring SO/HR hanya SPV & HOD).
+    document.querySelectorAll('[data-allowed-roles]').forEach(function (el) {
+      var allowed = roleAllowedByList(role, el.getAttribute('data-allowed-roles'));
+      el.hidden = !allowed;
+      el.setAttribute('aria-hidden', allowed ? 'false' : 'true');
+    });
+
     // Keep the users tab available to supervisors; role visibility must not
     // disable its button or alter pointer handling.
     var usersTab = document.querySelector('.sidebar__nav [data-module="users"]');
@@ -170,6 +202,10 @@
     if (switchBtn) switchBtn.hidden = true;
     document.querySelectorAll('[data-requires-role]').forEach(function (el) {
       el.hidden = true;
+    });
+    document.querySelectorAll('[data-allowed-roles]').forEach(function (el) {
+      el.hidden = true;
+      el.setAttribute('aria-hidden', 'true');
     });
     var usersTab = document.querySelector('.sidebar__nav [data-module="users"]');
     if (usersTab) {
@@ -413,6 +449,7 @@
     getSession: function () { return session; },
     getRole: function () { return (session && session.user && session.user.role) || null; },
     isSupervisor: function () { return String((session && session.user && session.user.role) || '').toUpperCase() === 'SUPERVISOR'; },
+    isMonitoringViewer: isMonitoringViewer,
     isSoApprover: function () { var role = String((session && session.user && session.user.role) || '').toUpperCase(); return role === 'SUPERVISOR' || role === 'SPV' || role === 'HOD'; },
     canAccessWarehouse: function (code) {
       if (!session) return false;

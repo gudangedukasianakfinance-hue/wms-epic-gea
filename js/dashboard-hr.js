@@ -8,6 +8,18 @@
   function escapeHtml(value) { return text(value).replace(/[&<>"']/g, function (c) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]); }); }
   function formatDate(value) { var s=text(value), m=s.match(/^(\d{4})-(\d{2})-(\d{2})/); if (!m) return s || '-'; try { return new Intl.DateTimeFormat('id-ID',{day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(Date.UTC(+m[1],+m[2]-1,+m[3]))); } catch (e) { return s.slice(0,10); } }
   function readSession() { try { var value=JSON.parse(global.sessionStorage.getItem('wms.session.v1')||'null');return value&&value.token&&value.user?value:null; } catch (e) { return null; } }
+  function roleOfSession(session) { return text(session && session.user && session.user.role).toUpperCase(); }
+  function isMonitoringViewerRole(role) { return role === 'SPV' || role === 'HOD'; }
+  function operationalPageForSession(session) { var code = text(session && (session.warehouse || session.user && session.user.aksesGudang)).toUpperCase(); return code === 'GEA' ? 'pt-gea.html' : 'cv-epic.html'; }
+  function ensureMonitoringAccess() {
+    var session = readSession();
+    var role = roleOfSession(session);
+    if (!session || !session.token || !session.user || !isMonitoringViewerRole(role)) {
+      try { global.location.replace(operationalPageForSession(session)); } catch (e) {}
+      return false;
+    }
+    return true;
+  }
   function updatedBy() { var session=readSession(),user=session&&session.user;return text(user&&(user.namaLengkap||user.username))||'HR Public'; }
   function request(action, params) { var payload=Object.assign({},params||{});if(action==='HR_WATCHLIST_SAVE'||action==='HR_WATCHLIST_TOGGLE'){var session=readSession();if(session)payload.token=session.token;payload.updated_by=updatedBy();payload.dibuatOleh=updatedBy();}return api.request(action,payload,{skipAuth:true}); }
   function setText(id, value) { var node=el(id); if(node) node.textContent=value; }
@@ -74,7 +86,7 @@
       else back.hidden=true;
     }
   }
-  function init(){bind();load().catch(function(){});}
+  function init(){if(!ensureMonitoringAccess())return;bind();load().catch(function(){});}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
   WMS.hrDashboard={load:load};
 })(window);
