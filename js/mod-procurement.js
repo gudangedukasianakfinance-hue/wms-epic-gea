@@ -111,8 +111,9 @@
   }
 
   function canCancelProcurement() {
+    if (isSupervisor()) return true;
     var role = String(WMS.auth && typeof WMS.auth.getRole === 'function' ? WMS.auth.getRole() : '').toUpperCase();
-    return role === 'HOD' || role === 'SPV';
+    return role === 'HOD' || role === 'SPV' || role === 'SUPERVISOR';
   }
 
   function rupiah(value) {

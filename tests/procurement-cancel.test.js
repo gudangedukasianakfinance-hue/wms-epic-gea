@@ -106,15 +106,53 @@ test('PROCUREMENT_CANCEL: role STAFF ditolak (403)', function () {
   });
 });
 
-test('PROCUREMENT_CANCEL: role SUPERVISOR ditolak (403), hanya HOD/SPV', function () {
-  const env = setup({ pengajuanRows: [pengajuanRow()], inboundRows: [inboundRow()] });
-  assert.throws(function () {
-    env.harness.run('cancelProcurement')(ctx({ session: { namaLengkap: 'Spv A', role: 'SUPERVISOR' } }));
-  }, function (err) {
-    assert.equal(err.code, 403);
-    assert.match(String(err.message), /HOD atau SPV/);
-    return true;
+test('PROCUREMENT_CANCEL: role SUPERVISOR dapat membatalkan PENDING_APPROVAL', function () {
+  const env = setup({
+    pengajuanRows: [pengajuanRow({ status: 'PENDING_APPROVAL' })],
+    inboundRows: [inboundRow({ status: 'PENDING' })]
   });
+
+  const result = env.harness.run('cancelProcurement')(ctx({
+    session: { namaLengkap: 'Spv A', role: 'SUPERVISOR' },
+    payload: { noSurat: '001/GEA-SMD/PO/I/2026', alasan: 'Duplikat input' }
+  }));
+
+  assert.equal(result.statusPengajuan, 'CANCELLED');
+  assert.equal(result.cancelledBy, 'Spv A');
+  assert.equal(result.role, 'SUPERVISOR');
+  assert.equal(result.inboundCancelledCount, 1);
+
+  const pengajuan = env.spreadsheet.getSheetByName('Pengajuan_Order').rows[1];
+  assert.equal(pengajuan[16], 'CANCELLED');
+  assert.match(String(pengajuan[14] || ''), /CANCELLED oleh Spv A \(SUPERVISOR\)/);
+  assert.equal(pengajuan[17], 'Spv A');
+
+  const inbound = env.spreadsheet.getSheetByName('Inbound_Log').rows[1];
+  assert.equal(inbound[9], 'CANCELLED');
+  assert.match(String(inbound[12] || ''), /CANCELLED oleh Spv A \(SUPERVISOR\)/);
+});
+
+test('PROCUREMENT_CANCEL: role SUPERVISOR dapat membatalkan APPROVED selama inbound pending', function () {
+  const env = setup({
+    pengajuanRows: [pengajuanRow({ status: 'APPROVED', approvedBy: 'Supervisor Lama' })],
+    inboundRows: [inboundRow({ status: 'PENDING_PUTAWAY' })]
+  });
+
+  const result = env.harness.run('cancelProcurement')(ctx({
+    session: { namaLengkap: 'Spv B', role: 'SUPERVISOR' },
+    payload: { noSurat: '001/GEA-SMD/PO/I/2026', alasan: 'Vendor batal kirim' }
+  }));
+
+  assert.equal(result.statusPengajuan, 'CANCELLED');
+  assert.equal(result.cancelledBy, 'Spv B');
+  assert.equal(result.inboundCancelledCount, 1);
+
+  const pengajuan = env.spreadsheet.getSheetByName('Pengajuan_Order').rows[1];
+  assert.equal(pengajuan[16], 'CANCELLED');
+  assert.equal(pengajuan[17], 'Spv B');
+
+  const inbound = env.spreadsheet.getSheetByName('Inbound_Log').rows[1];
+  assert.equal(inbound[9], 'CANCELLED');
 });
 
 test('HOD dapat membatalkan PENDING_APPROVAL: pengajuan CANCELLED, inbound pending CANCELLED, stok/kartu tidak berubah', function () {
