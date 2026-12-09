@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { buildHarness, addSheet } = require('./gas-harness');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -71,9 +72,17 @@ function loadProcurement() {
       isSupervisor() { return true; }
     },
     api: {
-      request(action) {
+      request(action, payload) {
         if (action === 'PROCUREMENT_LIST') {
           return Promise.resolve({ items: [makeDoc()], total: 1 });
+        }
+        if (action === 'PROCUREMENT_GENERATE_PDF_LINK') {
+          return Promise.resolve({
+            warehouse: 'GEA',
+            noSurat: payload && payload.noSurat,
+            fileName: 'Pengajuan_007_GEA-PR_WRH_V_2026_TanpaHarga.pdf',
+            pdfUrl: 'https://drive.example/file-99'
+          });
         }
         return Promise.resolve({});
       },
@@ -89,6 +98,7 @@ function loadProcurement() {
       formatDate(value) { return String(value || ''); },
       skuLabel() { return ''; },
       toast() {},
+      setBusy() {},
       openModal(opts) { modalOpts = opts; },
       searchField(id, placeholder) { return '<input id="' + id + '" placeholder="' + placeholder + '">'; },
       monthOptionsHtml() { return ''; },
@@ -327,4 +337,177 @@ test('tabel Daftar Pengajuan hanya merender 5 kolom sementara Detail/WA tetap me
   assert.match(waText, /Total Qty: 12 unit/);
   const printHtml = proc._test.buildPrintHtml(makeDoc());
   assert.match(printHtml, /Nomor Dokumen:/);
+});
+
+test('buildWhatsAppTextProcurement dengan pdfUrl menyisipkan baris Link PDF (Tanpa Harga)', function () {
+  const loaded = loadProcurement();
+  const build = loaded.proc()._test.buildWhatsAppTextProcurement;
+  const text = build(makeDoc(), { pdfUrl: 'https://drive.example/file-99' });
+
+  assert.match(text, /\*Link PDF \(Tanpa Harga\):\* https:\/\/drive\.example\/file-99/);
+  assert.match(text, /Nomor Surat: 007\/GEA-PR\/WRH\/V\/2026/);
+  assert.ok(!/1500000/.test(text));
+});
+
+test('klik Buat & Sisipkan Link PDF menyisipkan tautan ke textarea tanpa menimpa editan manual', async function () {
+  async function runScenario(edited) {
+    const loaded = loadProcurement();
+    const proc = loaded.proc();
+    const doc = makeDoc();
+    proc._test.openWhatsAppModal(doc);
+    const opts = loaded.getModalOpts();
+    assert.match(opts.footer, /data-pdf-link-wa/);
+    assert.match(opts.footer, /Buat &amp; Sisipkan Link PDF/);
+    assert.match(opts.footer, /data-pdf-noprice-wa/, 'tombol PDF lokal harus tetap menjadi cadangan');
+
+    const initialMessage = proc._test.buildWhatsAppTextProcurement(doc);
+    const textEl = makeFakeElement(edited ? 'Pesan manual dari user.' : initialMessage);
+    const phoneEl = makeFakeElement('');
+    const counterEl = makeFakeElement();
+    const pdfLinkBtn = makeFakeElement();
+    const modal = {
+      querySelector(selector) {
+        if (selector === '#procurement-wa-text') return textEl;
+        if (selector === '#procurement-wa-phone') return phoneEl;
+        if (selector === '#procurement-wa-char-count') return counterEl;
+        if (selector === '[data-pdf-link-wa]') return pdfLinkBtn;
+        return makeFakeElement();
+      }
+    };
+    opts.onMount(modal, function () {});
+    assert.equal(typeof pdfLinkBtn.handlers.click, 'function');
+    await pdfLinkBtn.handlers.click();
+    return { textEl, counterEl };
+  }
+
+  const pristine = await runScenario(false);
+  assert.match(pristine.textEl.value, /\*Link PDF \(Tanpa Harga\):\* https:\/\/drive\.example\/file-99/);
+  assert.match(pristine.textEl.value, /Nomor Surat:/);
+  assert.match(pristine.counterEl.textContent, /\d+ karakter/);
+
+  const edited = await runScenario(true);
+  assert.match(edited.textEl.value, /Pesan manual dari user\./, 'editan manual user tidak boleh ditimpa');
+  assert.match(edited.textEl.value, /\*Link PDF \(Tanpa Harga\):\* https:\/\/drive\.example\/file-99/);
+});
+
+/* ------------------------------------------------------------------------
+ * Backend GAS — PROCUREMENT_GENERATE_PDF_LINK
+ * ------------------------------------------------------------------------ */
+
+const PROC_HEADERS = [
+  'ID_Pengajuan', 'No_Surat', 'Jenis_Pengajuan', 'Tanggal', 'Perihal',
+  'Pihak_Pertama_Nama', 'Pihak_Pertama_Jabatan', 'Pihak_Kedua_Nama', 'Pihak_Kedua_Jabatan',
+  'Kode_SKU', 'Nama_Barang', 'Qty', 'Harga_Satuan', 'Subtotal',
+  'Persen_DP', 'Durasi_Hari', 'Status_Pengajuan', 'Diajukan_Oleh', 'Approved_By'
+];
+
+function procRow(overrides) {
+  const d = Object.assign({
+    id: 'PR-20260510-001',
+    no: '007/GEA-PR/WRH/V/2026',
+    jenis: 'TANPA_KESEPAKATAN',
+    tanggal: '2026-05-10',
+    perihal: 'Pembelian <b>ATK</b> Gudang',
+    p1Nama: 'PT. GUDANG EDUKASI ANAK',
+    p1Jabatan: 'Supervisor',
+    p2Nama: 'PT Supplier Jaya',
+    p2Jabatan: '-',
+    sku: 'SKU-1',
+    nama: 'Kertas A4',
+    qty: 10,
+    harga: 1500000,
+    subtotal: 15000000,
+    dp: 50,
+    durasi: 21,
+    status: 'APPROVED',
+    diajukan: 'Budi',
+    approvedBy: 'Ani'
+  }, overrides || {});
+  return [d.id, d.no, d.jenis, d.tanggal, d.perihal, d.p1Nama, d.p1Jabatan, d.p2Nama, d.p2Jabatan,
+    d.sku, d.nama, d.qty, d.harga, d.subtotal, d.dp, d.durasi, d.status, d.diajukan, d.approvedBy];
+}
+
+function setupBackend(rows) {
+  const harness = buildHarness({ files: ['ProcurementService.gs'] });
+  const spreadsheet = harness.spreadsheet('GEA');
+  const sheet = addSheet(spreadsheet, 'Pengajuan_Order', [PROC_HEADERS].concat(rows));
+  return { harness, spreadsheet, sheet };
+}
+
+function pdfCtx(payload) {
+  return {
+    warehouse: 'GEA',
+    session: { namaLengkap: 'Tester', role: 'STAFF' },
+    payload: payload || { noSurat: '007/GEA-PR/WRH/V/2026' }
+  };
+}
+
+function allDriveFiles(registry) {
+  const states = registry.folderStates || {};
+  return Object.keys(states).reduce(function (acc, key) { return acc.concat(states[key].files); }, []);
+}
+
+test('backend PROCUREMENT_GENERATE_PDF_LINK membuat PDF Drive tanpa harga untuk dokumen APPROVED', function () {
+  const env = setupBackend([procRow()]);
+  const snapshotBefore = JSON.stringify(env.sheet.rows);
+
+  const result = env.harness.run('generateProcurementPdfLink')(pdfCtx());
+
+  assert.equal(result.warehouse, 'GEA');
+  assert.equal(result.noSurat, '007/GEA-PR/WRH/V/2026');
+  assert.match(result.fileName, /TanpaHarga\.pdf$/);
+  assert.match(result.fileName, /Pengajuan_007_GEA-PR_WRH_V_2026_TanpaHarga\.pdf/);
+  assert.match(result.pdfUrl, /^https:\/\/drive\.example\//);
+
+  const createCalls = env.harness.registry.driveCalls.filter(function (call) { return call.op === 'createFile'; });
+  assert.equal(createCalls.length, 1);
+  const shareCalls = env.harness.registry.driveCalls.filter(function (call) { return call.op === 'setSharing'; });
+  assert.equal(shareCalls.length, 1);
+  assert.equal(shareCalls[0].access, 'ANYONE_WITH_LINK');
+  assert.equal(shareCalls[0].permission, 'VIEW');
+
+  const files = allDriveFiles(env.harness.registry);
+  assert.equal(files.length, 1);
+  const html = String(files[0].content || '');
+  assert.match(html, /SURAT PENGAJUAN ORDER \(TANPA HARGA\)/);
+  assert.match(html, /007\/GEA-PR\/WRH\/V\/2026/);
+  assert.match(html, /PT Supplier Jaya/);
+  assert.match(html, /Kode SKU/);
+  assert.match(html, /Nama Barang/);
+  assert.match(html, /Kertas A4/);
+  assert.match(html, /Total Qty/);
+  assert.match(html, /&lt;b&gt;ATK&lt;\/b&gt;/, 'nilai teks harus ter-escape HTML');
+  assert.ok(!/1500000/.test(html), 'harga satuan tidak boleh bocor ke PDF');
+  assert.ok(!/15000000/.test(html), 'subtotal tidak boleh bocor ke PDF');
+  assert.ok(!/Harga_Satuan|Subtotal|Persen_DP/.test(html));
+
+  assert.equal(JSON.stringify(env.sheet.rows), snapshotBefore, 'handler tidak boleh mengubah sheet (read-only)');
+});
+
+test('backend PROCUREMENT_GENERATE_PDF_LINK bersifat idempoten pada pemanggilan kedua', function () {
+  const env = setupBackend([procRow()]);
+  const generate = env.harness.run('generateProcurementPdfLink');
+
+  const first = generate(pdfCtx());
+  const second = generate(pdfCtx());
+
+  assert.equal(second.pdfUrl, first.pdfUrl);
+  assert.equal(second.fileName, first.fileName);
+  const createCalls = env.harness.registry.driveCalls.filter(function (call) { return call.op === 'createFile'; });
+  assert.equal(createCalls.length, 1, 'pemanggilan kedua tidak boleh membuat file duplikat');
+  assert.equal(allDriveFiles(env.harness.registry).length, 1);
+});
+
+test('backend PROCUREMENT_GENERATE_PDF_LINK menolak dokumen non-APPROVED dengan 400', function () {
+  const env = setupBackend([procRow({ status: 'PENDING_APPROVAL', approvedBy: '' })]);
+  const generate = env.harness.run('generateProcurementPdfLink');
+
+  assert.throws(function () {
+    generate(pdfCtx());
+  }, function (err) {
+    assert.equal(err.code, 400);
+    assert.match(String(err.message), /APPROVED/);
+    return true;
+  });
+  assert.equal(allDriveFiles(env.harness.registry).length, 0, 'dokumen non-APPROVED tidak boleh membuat file');
 });

@@ -1474,7 +1474,7 @@
     return printEntity().legalName || code || 'Gudang';
   }
 
-  function buildWhatsAppTextProcurement(doc) {
+  function buildWhatsAppTextProcurement(doc, options) {
     var safeDoc = doc || {};
     var items = docItems(safeDoc);
     var supplier = String(safeDoc.pihakKeduaNama || '').trim();
@@ -1509,6 +1509,10 @@
 
     lines.push('');
     lines.push('Total Qty: ' + ui.formatQty(docTotalQty(safeDoc)) + ' unit');
+    if (options && options.pdfUrl) {
+      lines.push('');
+      lines.push('*Link PDF (Tanpa Harga):* ' + options.pdfUrl);
+    }
     lines.push('');
     lines.push('Mohon konfirmasi ketersediaan dan jadwal pengiriman barang. Terima kasih.');
     lines.push('_Pesan otomatis dari WMS Terpadu. Harga tidak dicantumkan dalam pesan ini._');
@@ -1554,6 +1558,7 @@
       '<div style="display:flex;justify-content:space-between;gap:12px;margin-top:8px;font-size:11px;"><span id="procurement-wa-char-count">0 karakter</span><span class="muted">Cek kembali rincian barang sebelum mengirim.</span></div>';
 
     var footer = '<button type="button" class="btn btn--ghost" data-modal-close>Batal</button>' +
+      '<button type="button" class="btn btn--secondary" data-pdf-link-wa>Buat &amp; Sisipkan Link PDF</button>' +
       '<button type="button" class="btn btn--secondary" data-pdf-noprice-wa>Unduh / Cetak PDF (Tanpa Harga)</button>' +
       '<button type="button" class="btn btn--secondary" data-copy-wa>Salin Teks</button>' +
       '<button type="button" class="btn btn--primary" data-send-wa>Buka &amp; Kirim via WhatsApp</button>';
@@ -1587,6 +1592,36 @@
         var pdfBtn = modal.querySelector('[data-pdf-noprice-wa]');
         if (pdfBtn) {
           pdfBtn.addEventListener('click', function () { printDocument(doc, { hidePrice: true }); });
+        }
+
+        var pdfLinkBtn = modal.querySelector('[data-pdf-link-wa]');
+        if (pdfLinkBtn) {
+          pdfLinkBtn.addEventListener('click', async function () {
+            if (pdfLinkBtn.disabled) return;
+            ui.setBusy(pdfLinkBtn, true, 'Membuat link PDF…');
+            try {
+              var result = await WMS.api.request('PROCUREMENT_GENERATE_PDF_LINK', { noSurat: doc.noSurat });
+              var pdfUrl = result && result.pdfUrl ? String(result.pdfUrl) : '';
+              if (!pdfUrl) throw new Error('Link PDF tidak diterima dari server.');
+              if (textEl) {
+                var current = String(textEl.value || '');
+                var regenerated = buildWhatsAppTextProcurement(doc, { pdfUrl: pdfUrl });
+                if (!current.trim() || current === message) {
+                  textEl.value = regenerated;
+                } else if (current.indexOf(pdfUrl) === -1) {
+                  textEl.value = current.replace(/\s+$/, '') + '\n\n*Link PDF (Tanpa Harga):* ' + pdfUrl;
+                }
+              }
+              updateCount();
+              ui.toast('Link PDF tanpa harga berhasil dibuat dan disisipkan.', 'success');
+            } catch (error) {
+              if (!(WMS.api && typeof WMS.api.isAuthError === 'function' && WMS.api.isAuthError(error))) {
+                ui.toast((error && error.message) || 'Gagal membuat link PDF.', 'danger');
+              }
+            } finally {
+              ui.setBusy(pdfLinkBtn, false);
+            }
+          });
         }
 
         var copyBtn = modal.querySelector('[data-copy-wa]');

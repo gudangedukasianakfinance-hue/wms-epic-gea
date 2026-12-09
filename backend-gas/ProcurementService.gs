@@ -1220,10 +1220,194 @@ function procurementAddDays_(tanggalIso, days) {
     pad2_(date.getUTCDate());
 }
 
+const PROCUREMENT_PDF_FOLDER_NAME = 'WMS_Procurement_PDF';
+
+/**
+ * Escape teks untuk HTML server-side (surat PDF pengajuan).
+ * @param {*} value Nilai mentah.
+ * @return {string} Teks aman untuk HTML.
+ */
+function escapeProcurementHtml_(value) {
+  return normalizeText_(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Subfolder PDF pengajuan di dalam folder Drive gudang aktif.
+ * Dibuat sekali bila belum ada; tidak pernah menulis ke Google Sheets.
+ * @param {string} warehouse Kode gudang EPIC/GEA.
+ * @return {Folder} Folder WMS_Procurement_PDF.
+ */
+function getOrCreateProcurementPdfFolder_(warehouse) {
+  const baseFolder = getWarehouseDriveFolder_(warehouse);
+  const existing = baseFolder.getFoldersByName(PROCUREMENT_PDF_FOLDER_NAME);
+
+  if (existing && existing.hasNext()) {
+    return existing.next();
+  }
+
+  return baseFolder.createFolder(PROCUREMENT_PDF_FOLDER_NAME);
+}
+
+/**
+ * HTML surat pengajuan TANPA HARGA untuk konversi PDF di server.
+ * Hanya memuat No, Kode SKU, Nama Barang, dan Qty (tanpa harga/DP/subtotal).
+ * @param {Object} doc Dokumen dari buildProcurementDocument_.
+ * @param {string} warehouse Kode gudang EPIC/GEA.
+ * @return {string} HTML lengkap siap konversi PDF.
+ */
+function buildProcurementPdfHtml_(doc, warehouse) {
+  const safeDoc = doc || {};
+  const entityLabel = warehouse === 'GEA' ? 'PT GEA' : (warehouse === 'EPIC' ? 'CV EPIC' : warehouse);
+  const jenisLabel = safeDoc.jenisPengajuan === 'TANPA_KESEPAKATAN'
+    ? 'Pengajuan Internal'
+    : 'Surat Kesepakatan';
+  const items = Array.isArray(safeDoc.items) ? safeDoc.items : [];
+  const supplier = normalizeText_(safeDoc.pihakKeduaNama);
+  const supplierText = supplier && supplier !== '-' ? supplier : '-';
+  const rows = items.map(function (item, index) {
+    return '<tr>' +
+      '<td style="text-align:center;">' + (index + 1) + '</td>' +
+      '<td>' + escapeProcurementHtml_(item.kodeSku || '-') + '</td>' +
+      '<td>' + escapeProcurementHtml_(item.namaBarang || item.kodeSku || '-') + '</td>' +
+      '<td style="text-align:right;">' + escapeProcurementHtml_(item.qty) + '</td>' +
+    '</tr>';
+  }).join('');
+  const totalQty = items.reduce(function (sum, item) {
+    return sum + toNumber_(item.qty);
+  }, 0);
+
+  return '<!DOCTYPE html>' +
+    '<html lang="id"><head><meta charset="utf-8">' +
+    '<title>SURAT PENGAJUAN ORDER (TANPA HARGA) ' + escapeProcurementHtml_(safeDoc.noSurat || '') + '</title>' +
+    '<style>' +
+      'body { font-family: Arial, Helvetica, sans-serif; font-size: 12px; color: #111; margin: 24px; }' +
+      'h1 { font-size: 16px; text-align: center; text-transform: uppercase; margin: 4px 0 2px; }' +
+      '.entity { text-align: center; font-size: 13px; font-weight: bold; letter-spacing: 1px; padding-bottom: 8px; border-bottom: 3px double #111; }' +
+      'table.meta { width: 100%; border-collapse: collapse; margin: 14px 0; }' +
+      'table.meta th, table.meta td { padding: 4px 6px; text-align: left; vertical-align: top; }' +
+      'table.meta th { width: 170px; font-weight: bold; }' +
+      'table.items { width: 100%; border-collapse: collapse; margin-top: 8px; }' +
+      'table.items th, table.items td { border: 1px solid #444; padding: 5px 6px; }' +
+      'table.items thead th { background: #eef1f4; }' +
+      '.note { margin-top: 14px; font-size: 10.5px; color: #444; }' +
+    '</style></head><body>' +
+    '<div class="entity">' + escapeProcurementHtml_(entityLabel) + '</div>' +
+    '<h1>SURAT PENGAJUAN ORDER (TANPA HARGA)</h1>' +
+    '<table class="meta">' +
+      '<tr><th>Nomor Surat</th><td>' + escapeProcurementHtml_(safeDoc.noSurat || '-') + '</td></tr>' +
+      '<tr><th>Tanggal</th><td>' + escapeProcurementHtml_(safeDoc.tanggal || '-') + '</td></tr>' +
+      '<tr><th>Jenis Pengajuan</th><td>' + escapeProcurementHtml_(jenisLabel) + '</td></tr>' +
+      '<tr><th>Perihal</th><td>' + escapeProcurementHtml_(safeDoc.perihal || '-') + '</td></tr>' +
+      '<tr><th>Supplier / Pihak Kedua</th><td>' + escapeProcurementHtml_(supplierText) + '</td></tr>' +
+    '</table>' +
+    '<table class="items">' +
+      '<thead><tr>' +
+        '<th style="text-align:center;">No</th><th>Kode SKU</th><th>Nama Barang</th>' +
+        '<th style="text-align:right;">Qty</th>' +
+      '</tr></thead>' +
+      '<tbody>' + rows + '</tbody>' +
+      '<tfoot><tr>' +
+        '<td colspan="3" style="text-align:right;font-weight:bold;">Total Qty</td>' +
+        '<td style="text-align:right;font-weight:bold;">' + escapeProcurementHtml_(totalQty) + '</td>' +
+      '</tr></tfoot>' +
+    '</table>' +
+    '<p class="note">Dokumen ini merupakan salinan pengajuan tanpa mencantumkan harga. Dicetak dari WMS Terpadu.</p>' +
+    '</body></html>';
+}
+
+/**
+ * Membuat (atau memakai ulang) link PDF Google Drive TANPA HARGA untuk satu
+ * dokumen pengajuan APPROVED. Jalur ini read-only terhadap Google Sheets:
+ * tidak memanggil ensureProcurementSheet dan tidak menulis baris mana pun.
+ *
+ * @param {Object} context Context route (payload/params: noSurat atau idPengajuan).
+ * @return {{warehouse: string, noSurat: string, fileName: string, pdfUrl: string}}
+ */
+function generateProcurementPdfLink(context) {
+  const warehouse = resolveWarehouse_(context);
+  const payload = (context && context.payload && typeof context.payload === 'object')
+    ? context.payload
+    : ((context && context.params && typeof context.params === 'object') ? context.params : {});
+  const noSurat = normalizeText_(payload.noSurat || payload.No_Surat || getOptionalParam_(context, 'noSurat'));
+  const idPengajuan = normalizeText_(payload.idPengajuan || payload.ID_Pengajuan || getOptionalParam_(context, 'idPengajuan'));
+
+  if (!noSurat && !idPengajuan) {
+    throw createAppError(400, 'No_Surat atau ID_Pengajuan wajib diisi.');
+  }
+
+  const spreadsheet = getWarehouseSpreadsheet_(warehouse);
+  const sheet = spreadsheet.getSheetByName(CONFIG.TABS.PENGAJUAN_ORDER);
+
+  if (!sheet) {
+    throw createAppError(404, 'Dokumen pengajuan tidak ditemukan.');
+  }
+
+  const records = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.PENGAJUAN_ORDER);
+  let targetNo = noSurat.toUpperCase();
+
+  if (!targetNo && idPengajuan) {
+    const targetId = idPengajuan.toUpperCase();
+    const idRow = records.rows.find(function (row) {
+      return normalizeText_(row.record && row.record.ID_Pengajuan).toUpperCase() === targetId;
+    });
+    if (idRow && idRow.record) {
+      targetNo = normalizeText_(idRow.record.No_Surat).toUpperCase();
+    }
+  }
+
+  const docRows = records.rows.filter(function (row) {
+    return normalizeText_(row.record && row.record.No_Surat).toUpperCase() === targetNo && !!targetNo;
+  });
+
+  if (!docRows.length) {
+    throw createAppError(404, 'Dokumen pengajuan tidak ditemukan.');
+  }
+
+  const doc = buildProcurementDocument_({
+    first: docRows[0].record,
+    rows: docRows.map(function (row) { return row.record; })
+  });
+
+  if (normalizeText_(doc.statusPengajuan).toUpperCase() !== 'APPROVED') {
+    throw createAppError(400, 'Dokumen pengajuan harus berstatus APPROVED sebelum dibuatkan link PDF.');
+  }
+
+  const fileName = sanitizeFileName_(
+    'Pengajuan_' + normalizeText_(doc.noSurat).replace(/[\\/:*?"<>|]/g, '_') + '_TanpaHarga.pdf'
+  );
+  const pdfFolder = getOrCreateProcurementPdfFolder_(warehouse);
+  const existingFiles = pdfFolder.getFilesByName(fileName);
+  let file = null;
+
+  if (existingFiles && existingFiles.hasNext()) {
+    file = existingFiles.next();
+  } else {
+    const html = buildProcurementPdfHtml_(doc, warehouse);
+    const blob = Utilities.newBlob(html, 'text/html', fileName).getAs('application/pdf');
+    blob.setName(fileName);
+    file = pdfFolder.createFile(blob);
+  }
+
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+
+  return {
+    warehouse: warehouse,
+    noSurat: doc.noSurat,
+    fileName: fileName,
+    pdfUrl: file.getUrl()
+  };
+}
+
 const ProcurementService = {
   ensureProcurementSheet: ensureProcurementSheet,
   getProcurementList: getProcurementList,
   createProcurement: createProcurement,
   approveProcurement: approveProcurement,
-  cancelProcurement: cancelProcurement
+  cancelProcurement: cancelProcurement,
+  generateProcurementPdfLink: generateProcurementPdfLink
 };

@@ -230,12 +230,29 @@ class FakeLock {
   }
 }
 
+function fakeFolderState(registry, id) {
+  if (!registry.folderStates) registry.folderStates = {};
+  const key = String(id || '');
+  if (!registry.folderStates[key]) registry.folderStates[key] = { files: [], folders: [] };
+  return registry.folderStates[key];
+}
+
+function fakeIterator(items) {
+  const arr = (items || []).slice();
+  let index = 0;
+  return {
+    hasNext() { return index < arr.length; },
+    next() { return arr[index++]; }
+  };
+}
+
 class FakeFile {
   constructor(registry, name, folderId) {
     this.registry = registry;
     this.name = name || 'file.pdf';
     this.folderId = folderId || '';
     this.id = 'file-' + (++registry.fileSequence);
+    this.sharing = null;
   }
 
   getUrl() {
@@ -244,6 +261,18 @@ class FakeFile {
 
   getName() {
     return this.name;
+  }
+
+  setSharing(access, permission) {
+    this.sharing = { access: access, permission: permission };
+    this.registry.driveCalls.push({
+      op: 'setSharing',
+      locked: this.registry.locked,
+      access: access,
+      permission: permission,
+      name: this.name,
+      id: this.id
+    });
   }
 
   makeCopy(name, folder) {
@@ -258,9 +287,10 @@ class FakeFile {
 }
 
 class FakeFolder {
-  constructor(registry, id) {
+  constructor(registry, id, name) {
     this.registry = registry;
     this.id = id;
+    this.name = name || '';
   }
 
   createFile(blob) {
@@ -269,7 +299,34 @@ class FakeFolder {
       locked: this.registry.locked,
       name: blob && blob.name ? blob.name : ''
     });
-    return new FakeFile(this.registry, blob && blob.name ? blob.name : 'file.pdf', this.id);
+    const file = new FakeFile(this.registry, blob && blob.name ? blob.name : 'file.pdf', this.id);
+    file.content = blob && blob.content !== undefined ? blob.content : (blob && blob.bytes);
+    file.mimeType = blob && (blob.mimeType || blob.type);
+    fakeFolderState(this.registry, this.id).files.push(file);
+    return file;
+  }
+
+  getFoldersByName(name) {
+    const state = fakeFolderState(this.registry, this.id);
+    return fakeIterator(state.folders.filter(function (folder) { return folder.name === name; }));
+  }
+
+  createFolder(name) {
+    this.registry.folderSequence = (this.registry.folderSequence || 0) + 1;
+    const folder = new FakeFolder(this.registry, 'folder-' + this.registry.folderSequence, name);
+    fakeFolderState(this.registry, this.id).folders.push(folder);
+    this.registry.driveCalls.push({
+      op: 'createFolder',
+      locked: this.registry.locked,
+      name: name,
+      folderId: this.id
+    });
+    return folder;
+  }
+
+  getFilesByName(name) {
+    const state = fakeFolderState(this.registry, this.id);
+    return fakeIterator(state.files.filter(function (file) { return file.name === name; }));
   }
 }
 
@@ -310,7 +367,15 @@ function buildHarness(options) {
       sleep: function () {},
       base64Decode: function (value) { return Buffer.from(String(value || ''), 'base64'); },
       newBlob: function (bytes, type, name) {
-        return { bytes: bytes, type: type, name: name };
+        const blob = { bytes: bytes, type: type, name: name, content: bytes, mimeType: type };
+        blob.setName = function (nextName) { blob.name = nextName; return blob; };
+        blob.getAs = function (targetMime) {
+          const converted = { bytes: blob.bytes, type: targetMime, name: blob.name, content: blob.content, mimeType: targetMime };
+          converted.setName = function (nextName) { converted.name = nextName; return converted; };
+          converted.getAs = function () { return converted; };
+          return converted;
+        };
+        return blob;
       }
     },
     SpreadsheetApp: {
@@ -351,7 +416,23 @@ function buildHarness(options) {
       getScriptTimeZone: function () { return 'Asia/Makassar'; }
     },
     DriveApp: {
-      getFolderById: function (id) { return new FakeFolder(registry, id); }
+      Access: { ANYONE_WITH_LINK: 'ANYONE_WITH_LINK' },
+      Permission: { VIEW: 'VIEW' },
+      getFolderById: function (id) { return new FakeFolder(registry, id); },
+      getFoldersByName: function (name) {
+        const state = fakeFolderState(registry, '');
+        return fakeIterator(state.folders.filter(function (folder) { return folder.name === name; }));
+      },
+      createFolder: function (name) {
+        return new FakeFolder(registry, '', '').createFolder(name);
+      },
+      getFileById: function (id) {
+        const states = registry.folderStates || {};
+        const all = Object.keys(states).reduce(function (acc, key) { return acc.concat(states[key].files); }, []);
+        const found = all.find(function (file) { return file.id === id; });
+        if (!found) throw new Error('File Drive tidak ditemukan: ' + id);
+        return found;
+      }
     },
     CacheService: {
       getScriptCache: function () {

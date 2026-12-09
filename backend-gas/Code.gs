@@ -1058,3 +1058,13 @@ registerRoute('PROCUREMENT_CANCEL', {
     return ProcurementService.cancelProcurement(context);
   }
 });
+
+registerRoute('PROCUREMENT_GENERATE_PDF_LINK', {
+  method: 'POST',
+  requiredRole: 'STAFF',
+  requireWarehouse: true,
+  successMessage: 'Link PDF pengajuan berhasil dibuat.',
+  handler: function (context) {
+    return ProcurementService.generateProcurementPdfLink(context);
+  }
+});
