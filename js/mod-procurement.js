@@ -19,7 +19,7 @@
 
   var ui = WMS.ui;
   var loadGen = 0;
-  var COLSPAN = 8;
+  var COLSPAN = 5;
   var DEFAULT_DP = 50;
   var DEFAULT_DURATION = 21;
   var DEFAULT_JABATAN = 'Product & Distribution Supervisor';
@@ -318,8 +318,8 @@
         '<div class="table-wrap">' +
           '<table class="data-table" id="procurement-table">' +
             '<thead><tr>' +
-              '<th>Tanggal</th><th>No. Dokumen</th><th>Jenis</th><th>Perihal</th>' +
-              '<th>Supplier / Vendor</th><th class="num">Total Qty</th><th>Status</th>' +
+              '<th>Tanggal</th><th>Perihal</th>' +
+              '<th>Supplier / Vendor</th><th>Status</th>' +
               '<th class="actions-cell">Aksi</th>' +
             '</tr></thead>' +
             '<tbody id="procurement-body">' + ui.tableLoadingRow(COLSPAN, 4) + '</tbody>' +
@@ -442,11 +442,8 @@
 
       return '<tr data-row data-status="' + ui.esc(status) + '" data-search="' + ui.esc(search) + '">' +
         '<td class="nowrap muted">' + ui.esc(ui.formatDate(doc.tanggal)) + '</td>' +
-        '<td class="nowrap"><strong>' + ui.esc(doc.noSurat || '—') + '</strong></td>' +
-        '<td>' + jenisBadge(doc) + '</td>' +
         '<td>' + ui.cellStack(doc.perihal || '—', doc.diajukanOleh ? 'Diajukan: ' + doc.diajukanOleh : '') + '</td>' +
         '<td>' + supplierCell(doc) + '</td>' +
-        '<td class="num">' + ui.formatQty(docTotalQty(doc)) + '</td>' +
         '<td>' + ui.badge(status) + '</td>' +
         '<td class="actions-cell">' + rowActions(doc) + '</td>' +
       '</tr>';

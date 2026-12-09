@@ -70,7 +70,17 @@ function loadProcurement() {
       getRole() { return 'SUPERVISOR'; },
       isSupervisor() { return true; }
     },
+    api: {
+      request(action) {
+        if (action === 'PROCUREMENT_LIST') {
+          return Promise.resolve({ items: [makeDoc()], total: 1 });
+        }
+        return Promise.resolve({});
+      },
+      isAuthError() { return false; }
+    },
     ui: {
+      ICONS: { refresh: 'R', alert: 'A' },
       currentMonthWita() { return '2026-05-01'; },
       esc(value) { return String(value == null ? '' : value); },
       num(value) { return Number(value) || 0; },
@@ -79,7 +89,25 @@ function loadProcurement() {
       formatDate(value) { return String(value || ''); },
       skuLabel() { return ''; },
       toast() {},
-      openModal(opts) { modalOpts = opts; }
+      openModal(opts) { modalOpts = opts; },
+      searchField(id, placeholder) { return '<input id="' + id + '" placeholder="' + placeholder + '">'; },
+      monthOptionsHtml() { return ''; },
+      filterByMonth(items) { return items; },
+      filterTable() { return {}; },
+      tableLoadingRow() { return 'LOADING'; },
+      tableEmptyRow(colspan, message) { return 'EMPTY colspan=' + colspan + ':' + message; },
+      tableErrorRow() { return 'ERROR'; },
+      emptyState(title) { return title; },
+      cellStack(primary, secondary) { return String(primary || '') + (secondary ? '<small>' + secondary + '</small>' : ''); },
+      badge(value) { return String(value || ''); },
+      paginate(items, page, pageSize) {
+        const list = Array.isArray(items) ? items : [];
+        const size = Number(pageSize) || 25;
+        return { items: list, total: list.length, page: 1, pageSize: size, totalPages: 1, start: list.length ? 1 : 0, end: list.length };
+      },
+      renderPagination() {},
+      bindPagination() {},
+      bindRetry() {}
     }
   };
   vm.createContext(sandbox);
@@ -231,4 +259,72 @@ test('modal WhatsApp pengajuan membuka pratinjau dan mengirim ke wa.me dengan no
   await Promise.resolve();
   await Promise.resolve();
   assert.ok(loaded.copied.some(function (value) { return value.indexOf('Kertas A4') !== -1; }));
+});
+
+test('tabel Daftar Pengajuan hanya merender 5 kolom sementara Detail/WA tetap memuat No. Dokumen, Jenis, dan Total Qty', async function () {
+  const loaded = loadProcurement();
+  const definition = loaded.getRegistered();
+  const elements = new Map();
+
+  function elementFor(selector) {
+    if (!elements.has(selector)) {
+      elements.set(selector, {
+        innerHTML: '',
+        textContent: '',
+        value: '',
+        options: [],
+        hidden: false,
+        addEventListener() {}
+      });
+    }
+    return elements.get(selector);
+  }
+
+  const panel = {
+    innerHTML: '',
+    querySelector(selector) { return elementFor(selector); },
+    querySelectorAll() { return []; }
+  };
+
+  // Pencarian tetap bisa menemukan dokumen berdasarkan nomor surat,
+  // meskipun kolom NO. DOKUMEN tidak lagi tampil di tabel.
+  elementFor('#procurement-search').value = '007/GEA-PR';
+
+  await definition.mount(panel);
+
+  const headMatch = panel.innerHTML.match(/<thead><tr>([\s\S]*?)<\/tr><\/thead>/);
+  assert.ok(headMatch, 'header tabel daftar pengajuan harus ada');
+  const headerCells = headMatch[1].match(/<th[\s>]/g) || [];
+  assert.equal(headerCells.length, 5, 'tabel daftar hanya boleh memiliki 5 kolom');
+  assert.match(headMatch[1], /Tanggal/);
+  assert.match(headMatch[1], /Perihal/);
+  assert.match(headMatch[1], /Supplier \/ Vendor/);
+  assert.match(headMatch[1], /Status/);
+  assert.match(headMatch[1], /Aksi/);
+  assert.ok(!/No\. Dokumen/.test(headMatch[1]), 'kolom NO. DOKUMEN harus tersembunyi dari header tabel');
+  assert.ok(!/Total Qty/.test(headMatch[1]), 'kolom TOTAL QTY harus tersembunyi dari header tabel');
+  assert.ok(!/>Jenis</.test(headMatch[1]), 'kolom JENIS harus tersembunyi dari header tabel');
+
+  const bodyHtml = elementFor('#procurement-body').innerHTML;
+  const rowMatch = bodyHtml.match(/<tr data-row[^>]*>([\s\S]*?)<\/tr>/);
+  assert.ok(rowMatch, 'baris dokumen harus ter-render (termasuk saat dicari berdasarkan nomor surat)');
+  const cells = rowMatch[1].match(/<td[\s>]/g) || [];
+  assert.equal(cells.length, 5, 'baris dokumen hanya boleh memiliki 5 sel');
+  assert.match(rowMatch[1], /Pembelian ATK Gudang/);
+  assert.match(rowMatch[1], /PT Supplier Jaya/);
+  assert.match(rowMatch[1], /APPROVED/);
+  assert.match(rowMatch[1], /data-detail=/);
+  assert.match(rowMatch[1], /Cetak \/ Simpan PDF/);
+  assert.match(rowMatch[1], /PDF Tanpa Harga/);
+  assert.match(rowMatch[1], /Kirim via WhatsApp/);
+  assert.ok(rowMatch[0].indexOf('data-search="') !== -1, 'atribut data-search harus tetap ada untuk pencarian');
+
+  // Informasi lengkap tetap tersedia pada jalur Detail/cetak dan WhatsApp.
+  const proc = loaded.proc();
+  const waText = proc._test.buildWhatsAppTextProcurement(makeDoc());
+  assert.match(waText, /Nomor Surat: 007\/GEA-PR\/WRH\/V\/2026/);
+  assert.match(waText, /Jenis: Pengajuan Internal/);
+  assert.match(waText, /Total Qty: 12 unit/);
+  const printHtml = proc._test.buildPrintHtml(makeDoc());
+  assert.match(printHtml, /Nomor Dokumen:/);
 });
