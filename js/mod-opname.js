@@ -174,7 +174,7 @@
       '<div class="locked-panel">' +
         '<span class="locked-panel__icon">' + ui.ICONS.lock + '</span>' +
         '<h3>Akses Terbatas</h3>' +
-        '<p>Approval &amp; adjustment Stock Opname hanya dapat dijalankan oleh pengguna dengan role <strong>SUPERVISOR</strong>. Hubungi supervisor gudang untuk meninjau selisih hitung fisik.</p>' +
+        '<p>Approval &amp; adjustment Stock Opname hanya dapat dijalankan oleh pengguna dengan role <strong>SUPERVISOR / SPV / HOD</strong>. Hubungi supervisor gudang untuk meninjau selisih hitung fisik.</p>' +
         '<button type="button" class="btn btn--primary" data-goto="inbound">Kembali ke Inbound</button>' +
       '</div>';
   }

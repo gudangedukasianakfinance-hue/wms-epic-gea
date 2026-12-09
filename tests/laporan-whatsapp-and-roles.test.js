@@ -81,17 +81,18 @@ function loadLaporan() {
   return sandbox.WMS.laporan;
 }
 
-test('WMS.auth.isMonitoringViewer hanya true untuk SPV dan HOD', function () {
+test('WMS.auth.isMonitoringViewer setara untuk SUPERVISOR, SPV, dan HOD', function () {
   const auth = loadAuth();
+  assert.equal(auth.isMonitoringViewer('SUPERVISOR'), true);
   assert.equal(auth.isMonitoringViewer('SPV'), true);
   assert.equal(auth.isMonitoringViewer('HOD'), true);
   assert.equal(auth.isMonitoringViewer('STAFF'), false);
-  assert.equal(auth.isMonitoringViewer('SUPERVISOR'), false);
+  assert.equal(auth.isMonitoringViewer('supervisor'), true);
   assert.equal(auth.isMonitoringViewer('spv'), true);
   assert.equal(auth.isMonitoringViewer(''), false);
 });
 
-test('shell sidebar/topbar menerapkan Laporan semua role dan Monitoring hanya SPV/HOD', function () {
+test('shell sidebar/topbar menerapkan Laporan semua role dan Monitoring setara SUPERVISOR/SPV/HOD', function () {
   ['cv-epic.html', 'pt-gea.html'].forEach(function (fileName) {
     const html = read(fileName);
     const navStart = html.indexOf('<nav class="sidebar__nav"');
@@ -104,10 +105,10 @@ test('shell sidebar/topbar menerapkan Laporan semua role dan Monitoring hanya SP
     assert.match(nav, /data-module="laporan"[\s\S]*?<span class="nav-item__text">Laporan<\/span>/);
     assert.doesNotMatch(nav, /data-module="laporan"[^>]*data-requires-role=/);
 
-    assert.match(nav, /href="dashboard-so\.html"[\s\S]*?data-allowed-roles="SPV,HOD"[\s\S]*?>/);
+    assert.match(nav, /href="dashboard-so\.html"[\s\S]*?data-allowed-roles="SUPERVISOR,SPV,HOD"[\s\S]*?>/);
     const hrHref = fileName === 'pt-gea.html' ? 'dashboard-hr.html?from=GEA' : 'dashboard-hr.html?from=EPIC';
     assert.ok(nav.includes(hrHref), fileName + ' harus punya link Monitoring HR');
-    assert.match(nav, /data-allowed-roles="SPV,HOD"[\s\S]*?data-hr-nav|data-hr-nav[\s\S]*?data-allowed-roles="SPV,HOD"/);
+    assert.match(nav, /data-allowed-roles="SUPERVISOR,SPV,HOD"[\s\S]*?data-hr-nav|data-hr-nav[\s\S]*?data-allowed-roles="SUPERVISOR,SPV,HOD"/);
 
     const visibleTopbar = topbar.split('Kompatibilitas test/tautan lama')[0];
     assert.ok(!/>\s*Monitoring SO\s*</.test(visibleTopbar), fileName + ' topbar tidak boleh punya tombol Monitoring SO');

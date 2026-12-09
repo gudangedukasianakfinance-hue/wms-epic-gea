@@ -110,10 +110,14 @@
     return !!(WMS.auth && typeof WMS.auth.isSupervisor === 'function' && WMS.auth.isSupervisor());
   }
 
-  function canCancelProcurement() {
+  function canApproveProcurement() {
     if (isSupervisor()) return true;
     var role = String(WMS.auth && typeof WMS.auth.getRole === 'function' ? WMS.auth.getRole() : '').toUpperCase();
     return role === 'HOD' || role === 'SPV' || role === 'SUPERVISOR';
+  }
+
+  function canCancelProcurement() {
+    return canApproveProcurement();
   }
 
   function rupiah(value) {
@@ -367,7 +371,7 @@
       '<button type="button" class="btn btn--ghost btn--sm" data-detail="' + ui.esc(noSurat) + '">Detail</button>'
     ];
 
-    if (status === 'PENDING_APPROVAL' && isSupervisor()) {
+    if (status === 'PENDING_APPROVAL' && canApproveProcurement()) {
       actions.push('<button type="button" class="btn btn--primary btn--sm" data-approve="' + ui.esc(noSurat) + '">Approve</button>');
       actions.push('<button type="button" class="btn btn--danger-ghost btn--sm" data-reject="' + ui.esc(noSurat) + '">Reject</button>');
     }

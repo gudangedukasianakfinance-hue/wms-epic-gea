@@ -115,18 +115,17 @@
   }
 
   /**
-   * Monitoring SO/HR hanya untuk role eksplisit SPV dan HOD.
-   * Perbandingan rank tidak dipakai karena SUPERVISOR berada pada rank yang
-   * sama dengan SPV/HOD namun tidak boleh melihat menu monitoring.
+   * Monitoring SO/HR untuk role supervisor setara: SUPERVISOR, SPV, dan HOD.
+   * STAFF tidak termasuk.
    *
    * @param {string} [role] Role opsional; default dari sesi aktif.
-   * @return {boolean} True hanya untuk SPV/HOD.
+   * @return {boolean} True untuk SUPERVISOR/SPV/HOD.
    */
   function isMonitoringViewer(role) {
     var value = String(
       role || (session && session.user && session.user.role) || ''
     ).toUpperCase();
-    return value === 'SPV' || value === 'HOD';
+    return value === 'SUPERVISOR' || value === 'SPV' || value === 'HOD';
   }
 
   function roleAllowedByList(role, list) {

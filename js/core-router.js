@@ -1264,9 +1264,8 @@
   }
 
   /**
-   * Menu "Monitoring HR" hanya untuk SPV dan HOD.
-   * SUPERVISOR berada satu rank dengan SPV/HOD, tetapi tidak termasuk
-   * allowlist monitoring sehingga harus dikecualikan secara eksplisit.
+   * Menu "Monitoring HR" untuk role supervisor setara: SUPERVISOR, SPV, HOD.
+   * STAFF tidak boleh melihat tautan ini.
    *
    * @param {string} [role] Role opsional; default dari sesi aktif.
    * @return {boolean} True jika role berhak membuka dashboard HR.
@@ -1276,7 +1275,7 @@
       role || (WMS.auth && typeof WMS.auth.getRole === 'function' ? WMS.auth.getRole() : '') || ''
     ).toUpperCase();
 
-    return value === 'SPV' || value === 'HOD';
+    return value === 'SUPERVISOR' || value === 'SPV' || value === 'HOD';
   }
 
   /**

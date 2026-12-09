@@ -9,7 +9,7 @@
   function formatDate(value) { var s=text(value), m=s.match(/^(\d{4})-(\d{2})-(\d{2})/); if (!m) return s || '-'; try { return new Intl.DateTimeFormat('id-ID',{day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(Date.UTC(+m[1],+m[2]-1,+m[3]))); } catch (e) { return s.slice(0,10); } }
   function readSession() { try { var value=JSON.parse(global.sessionStorage.getItem('wms.session.v1')||'null');return value&&value.token&&value.user?value:null; } catch (e) { return null; } }
   function roleOfSession(session) { return text(session && session.user && session.user.role).toUpperCase(); }
-  function isMonitoringViewerRole(role) { return role === 'SPV' || role === 'HOD'; }
+  function isMonitoringViewerRole(role) { return role === 'SUPERVISOR' || role === 'SPV' || role === 'HOD'; }
   function operationalPageForSession(session) { var code = text(session && (session.warehouse || session.user && session.user.aksesGudang)).toUpperCase(); return code === 'GEA' ? 'pt-gea.html' : 'cv-epic.html'; }
   function ensureMonitoringAccess() {
     var session = readSession();
