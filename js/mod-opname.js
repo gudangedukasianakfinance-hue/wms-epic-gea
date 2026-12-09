@@ -467,6 +467,7 @@
         POST_COLSPAN,
         'Belum ada transaksi outbound setelah waktu hitung fisik SO.'
       );
+      ui.renderPagination(paginationEl, meta, { label: 'transaksi' });
       return;
     }
 
@@ -483,6 +484,7 @@
         '<td>' + ui.esc(log.Keterangan_Potongan || 'Dipotong dari hitungan SO berjalan') + '</td>' +
       '</tr>';
     }).join('');
+    ui.renderPagination(paginationEl, meta, { label: 'transaksi' });
   }
 
   function sessionStatusBadge(session) {
@@ -496,8 +498,6 @@
 
     return '<span class="badge badge--warning"><span class="badge__dot"></span>Siap Approval</span>';
   }
-
-    ui.renderPagination(paginationEl, meta, { label: 'transaksi' });
 
   function renderSessions() {
     var tbody = panel && panel.querySelector('#opname-session-body');
