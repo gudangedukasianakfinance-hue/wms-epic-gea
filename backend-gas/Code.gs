@@ -56,7 +56,7 @@ const APPSHEET_WEBHOOK_DEFAULT_PIC = 'AppSheet Mobile';
  * Mendaftarkan action API.
  *
  * @param {string} action Nama action (case-insensitive).
- * @param {{handler: Function, isPublic?: boolean, requireWarehouse?: boolean, requiredRole?: string|null, successMessage?: string}} definition Definisi route.
+ * @param {{handler: Function, isPublic?: boolean, requireWarehouse?: boolean, requiredRole?: string|null, allowedRoles?: Array<string>|string, allowFinance?: boolean, method?: string, successMessage?: string}} definition Definisi route.
  * @return {Object} Definisi route yang tersimpan.
  */
 function registerRoute(action, definition) {
@@ -76,6 +76,69 @@ function registerRoute(action, definition) {
 
   API_ROUTE_DEFINITIONS[normalizedAction] = definition;
   return definition;
+}
+
+/**
+ * Menormalisasi allowedRoles route menjadi array role uppercase.
+ *
+ * @param {Array<string>|string|undefined} value Nilai route.allowedRoles.
+ * @return {Array<string>} Daftar role yang diizinkan.
+ */
+function normalizeAllowedRoles_(value) {
+  const source = Array.isArray(value) ? value : String(value == null ? '' : value).split(',');
+
+  return source.map(function (item) {
+    return normalizeText_(item).toUpperCase();
+  }).filter(function (item) {
+    return item !== '';
+  });
+}
+
+/**
+ * Menegakkan role route. Mendukung tiga gaya:
+ *  - allowedRoles: allowlist eksplisit (termasuk FINANCE),
+ *  - allowFinance: route baca/valuasi yang boleh diakses FINANCE,
+ *  - requiredRole: rank minimum lama (STAFF/SUPERVISOR).
+ *
+ * FINANCE sengaja tidak otomatis diizinkan pada route requiredRole STAFF,
+ * sehingga tidak bisa melakukan mutasi gudang meskipun rank-nya setara STAFF.
+ *
+ * @param {Object|null} session Sesi tervalidasi.
+ * @param {Object} route Definisi route.
+ * @return {void}
+ * @throws {Error} AppError 403 bila role tidak berhak.
+ */
+function assertRouteRoleAccess_(session, route) {
+  const role = normalizeText_(session && session.role).toUpperCase();
+  const allowedRoles = normalizeAllowedRoles_(route && route.allowedRoles);
+
+  if (allowedRoles.length) {
+    if (allowedRoles.indexOf(role) === -1) {
+      throw createAppError(403, 'Akses ditolak. Role Anda tidak diizinkan untuk fitur ini.');
+    }
+
+    return;
+  }
+
+  if (role === 'FINANCE') {
+    if (route && route.allowFinance === true) return;
+    throw createAppError(403, 'Role FINANCE hanya dapat mengakses laporan dan valuasi HPP.');
+  }
+
+  const requiredRole = normalizeText_(route && route.requiredRole).toUpperCase();
+
+  if (!requiredRole) return;
+
+  const requiredRank = (typeof AUTH_CONFIG !== 'undefined' && AUTH_CONFIG.ROLE_RANK)
+    ? AUTH_CONFIG.ROLE_RANK[requiredRole]
+    : null;
+  const sessionRank = (typeof AUTH_CONFIG !== 'undefined' && AUTH_CONFIG.ROLE_RANK)
+    ? AUTH_CONFIG.ROLE_RANK[role]
+    : null;
+
+  if (!requiredRank || !sessionRank || sessionRank < requiredRank) {
+    throw createAppError(403, 'Akses ditolak. Fitur ini membutuhkan role ' + requiredRole + '.');
+  }
 }
 
 /**
@@ -319,12 +382,22 @@ function dispatchRequest_(request, method) {
         throw createAppError(400, 'Parameter warehouse wajib diisi.');
       }
 
+      // Route dengan allowlist/allowFinance memakai pemeriksaan role eksplisit
+      // setelah sesi tervalidasi (agar FINANCE bisa diizinkan pada route baca
+      // tertentu tanpa otomatis membuka seluruh route rank STAFF).
+      const deferredRoleCheck = normalizeAllowedRoles_(route.allowedRoles).length > 0
+        || route.allowFinance === true;
+
       session = AuthService.validateSession(
         request.token,
         requireWarehouse ? request.warehouse : null,
-        route.requiredRole || null
+        deferredRoleCheck ? null : (route.requiredRole || null)
       );
     }
+  }
+
+  if (session) {
+    assertRouteRoleAccess_(session, route);
   }
 
   const context = buildContext_(request, session);
@@ -530,6 +603,7 @@ registerRoute('LOGIN', {
 registerRoute('LOGOUT', {
   requireWarehouse: false,
   requiredRole: null,
+  allowFinance: true,
   successMessage: 'Logout berhasil.',
   handler: function (context) {
     return AuthService.logout(context.token);
@@ -538,6 +612,7 @@ registerRoute('LOGOUT', {
 
 registerRoute('GET_MASTER_DATA', {
   requiredRole: 'STAFF',
+  allowFinance: true,
   requireWarehouse: true,
   successMessage: 'Master data berhasil dimuat.',
   handler: function () {
@@ -552,6 +627,7 @@ registerRoute('GET_MASTER_DATA', {
 
 registerRoute('INBOUND_PENDING', {
   requiredRole: 'STAFF',
+  allowFinance: true,
   requireWarehouse: true,
   successMessage: 'Daftar inbound berhasil dimuat.',
   handler: function (context) {
@@ -561,6 +637,7 @@ registerRoute('INBOUND_PENDING', {
 
 registerRoute('INBOUND_LIST', {
   requiredRole: 'STAFF',
+  allowFinance: true,
   requireWarehouse: true,
   successMessage: 'Daftar inbound berhasil dimuat.',
   handler: function (context) {
@@ -596,6 +673,7 @@ registerRoute('SYNC_INBOUND_PUTAWAY', {
 
 registerRoute('OUTBOUND_LIST', {
   requiredRole: 'STAFF',
+  allowFinance: true,
   requireWarehouse: true,
   successMessage: 'Daftar outbound berhasil dimuat.',
   handler: function (context) {
@@ -605,6 +683,7 @@ registerRoute('OUTBOUND_LIST', {
 
 registerRoute('OUTBOUND_SUMMARY', {
   requiredRole: 'STAFF',
+  allowFinance: true,
   requireWarehouse: true,
   successMessage: 'Ringkasan outbound berhasil dimuat.',
   handler: function (context) {
@@ -760,6 +839,7 @@ registerRoute('HR_WATCHLIST_TOGGLE', {
 
 registerRoute('INVENTORY_LIST', {
   requiredRole: 'STAFF',
+  allowFinance: true,
   requireWarehouse: true,
   successMessage: 'Data stok berhasil dimuat.',
   handler: function (context) {
@@ -769,6 +849,7 @@ registerRoute('INVENTORY_LIST', {
 
 registerRoute('KARTU_STOK', {
   requiredRole: 'STAFF',
+  allowFinance: true,
   requireWarehouse: true,
   successMessage: 'Kartu stok berhasil dimuat.',
   handler: function (context) {
@@ -778,10 +859,21 @@ registerRoute('KARTU_STOK', {
 
 registerRoute('INVENTORY_CARD', {
   requiredRole: 'STAFF',
+  allowFinance: true,
   requireWarehouse: true,
   successMessage: 'Kartu stok berhasil dimuat.',
   handler: function (context) {
     return InventoryService.getStockCard(context);
+  }
+});
+
+registerRoute('REPORT_DATA', {
+  requiredRole: 'STAFF',
+  allowFinance: true,
+  requireWarehouse: true,
+  successMessage: 'Data laporan berhasil dimuat.',
+  handler: function (context) {
+    return InventoryService.getReportData(context);
   }
 });
 
@@ -912,6 +1004,7 @@ registerRoute('SYNC_SO_APPSHEET', {
 
 registerRoute('SO_DASHBOARD_SUMMARY', {
   requiredRole: 'SUPERVISOR',
+  allowFinance: true,
   requireWarehouse: false,
   successMessage: 'Rekap Stock Opname berhasil dimuat.',
   handler: function (context) { return OpnameService.getSoDashboardSummary(context); }
@@ -979,6 +1072,7 @@ registerRoute('USERS_UPDATE', {
 
 registerRoute('ARCHIVE_LIST', {
   requiredRole: 'STAFF',
+  allowFinance: true,
   requireWarehouse: false,
   successMessage: 'Daftar arsip bulanan berhasil dimuat.',
   handler: function (context) {
@@ -989,6 +1083,7 @@ registerRoute('ARCHIVE_LIST', {
 registerRoute('ARCHIVE_PREVIEW', {
   method: 'POST',
   requiredRole: 'STAFF',
+  allowFinance: true,
   requireWarehouse: false,
   successMessage: 'Pratinjau arsip bulanan berhasil dimuat.',
   handler: function (context) {
@@ -1024,6 +1119,7 @@ registerRoute('ARCHIVE_TRIGGER_INSTALL', {
 
 registerRoute('PROCUREMENT_LIST', {
   requiredRole: 'STAFF',
+  allowFinance: true,
   requireWarehouse: true,
   successMessage: 'Daftar pengajuan pemesanan berhasil dimuat.',
   handler: function (context) {
@@ -1066,5 +1162,56 @@ registerRoute('PROCUREMENT_GENERATE_PDF_LINK', {
   successMessage: 'Link PDF pengajuan berhasil dibuat.',
   handler: function (context) {
     return ProcurementService.generateProcurementPdfLink(context);
+  }
+});
+
+/* --------------------------------------------------------------------------
+ * Modul HPP — Master_HPP, layer FIFO, valuasi persediaan
+ * ------------------------------------------------------------------------ */
+
+registerRoute('HPP_LOOKUP', {
+  allowedRoles: ['STAFF', 'SUPERVISOR', 'SPV', 'HOD', 'FINANCE'],
+  requireWarehouse: true,
+  successMessage: 'HPP SKU berhasil dimuat.',
+  handler: function (context) {
+    return HppService.lookup(context);
+  }
+});
+
+registerRoute('HPP_LIST', {
+  allowedRoles: ['SUPERVISOR', 'SPV', 'HOD', 'FINANCE'],
+  requireWarehouse: true,
+  successMessage: 'Daftar HPP berhasil dimuat.',
+  handler: function (context) {
+    return HppService.list(context);
+  }
+});
+
+registerRoute('HPP_UPSERT', {
+  method: 'POST',
+  allowedRoles: ['SUPERVISOR', 'SPV', 'HOD', 'FINANCE'],
+  requireWarehouse: true,
+  successMessage: 'HPP berhasil disimpan.',
+  handler: function (context) {
+    return HppService.upsert(context);
+  }
+});
+
+registerRoute('HPP_INIT_OPENING', {
+  method: 'POST',
+  allowedRoles: ['SUPERVISOR', 'SPV', 'HOD', 'FINANCE'],
+  requireWarehouse: true,
+  successMessage: 'Opening balance HPP berhasil dibuat.',
+  handler: function (context) {
+    return HppService.initOpening(context);
+  }
+});
+
+registerRoute('HPP_RECONCILE', {
+  allowedRoles: ['SUPERVISOR', 'SPV', 'HOD', 'FINANCE'],
+  requireWarehouse: true,
+  successMessage: 'Rekonsiliasi HPP berhasil dijalankan.',
+  handler: function (context) {
+    return HppService.reconcile(context);
   }
 });

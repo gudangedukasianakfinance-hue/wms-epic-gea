@@ -631,9 +631,13 @@ function archiveList(ctx) {
  */
 const ARCHIVE_PREVIEW_TYPES = {
   'rekap-stok': { tabKey: 'STOK_GUDANG', dateFields: [] },
+  persediaan: { tabKey: 'STOK_GUDANG', dateFields: [] },
   mutasi: { tabKey: 'KARTU_STOK', dateFields: ['Tanggal'] },
+  'kartu-stok': { tabKey: 'KARTU_STOK', dateFields: ['Tanggal'] },
   outbound: { tabKey: 'OUTBOUND_LOG', dateFields: ['Tanggal', 'Tanggal_Pick', 'Tanggal_Dispatch'] },
-  inbound: { tabKey: 'INBOUND_LOG', dateFields: ['Tanggal'] }
+  'barang-keluar': { tabKey: 'OUTBOUND_LOG', dateFields: ['Tanggal', 'Tanggal_Pick', 'Tanggal_Dispatch'] },
+  inbound: { tabKey: 'INBOUND_LOG', dateFields: ['Tanggal'] },
+  penerimaan: { tabKey: 'INBOUND_LOG', dateFields: ['Tanggal'] }
 };
 
 /**
@@ -717,11 +721,11 @@ function archivePreview(ctx) {
     fileName: getArchiveRecordValue_(entry.record, ['Nama_File'])
   };
 
-  if (jenis === 'baso') {
+  if (jenis === 'baso' || jenis === 'so') {
     return {
       items: [],
       unsupportedArchiveType: true,
-      message: 'Laporan BASO membaca dari Rekap_SO_Master di database utama. Pilih Database Utama (Live) dengan filter tanggal periode untuk melihat BASO historis.'
+      message: 'Laporan SO/BASO membaca dari Rekap_SO_Master di database utama. Pilih Database Utama (Live) dengan filter tanggal periode untuk melihat histori SO.'
     };
   }
 

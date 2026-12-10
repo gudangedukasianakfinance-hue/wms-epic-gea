@@ -1257,8 +1257,18 @@
     return (CONFIG.ROLE_RANK || {})[String(role || '').toUpperCase()] || 0;
   }
 
+  function isFinanceRole(role) {
+    var value = String(
+      role || (WMS.auth && typeof WMS.auth.getRole === 'function' ? WMS.auth.getRole() : '') || ''
+    ).toUpperCase();
+    return value === 'FINANCE';
+  }
+
   function canAccess(def) {
     if (!def) return false;
+    // FINANCE hanya membuka Pusat Laporan; seluruh modul mutasi gudang
+    // (inbound/outbound/inventory/procurement/opname/users) ditolak.
+    if (isFinanceRole()) return def.id === 'laporan';
     if (!def.requiresRole) return true;
     return roleRank(WMS.auth && WMS.auth.getRole()) >= roleRank(def.requiresRole);
   }
@@ -1378,6 +1388,12 @@
 
     if (!WMS.auth || !WMS.auth.getSession()) {
       WMS.auth.showLogin('');
+      return;
+    }
+
+    if (isFinanceRole() && id !== 'laporan') {
+      ui.toast('Role FINANCE hanya dapat membuka Pusat Laporan dan valuasi HPP.', 'warning', 'Akses ditolak');
+      activate('laporan', { silent: true });
       return;
     }
 

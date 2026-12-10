@@ -10,7 +10,7 @@
 
 const CONFIG = {
   TIMEZONE: 'Asia/Makassar',
-  ROLES: ['STAFF', 'SUPERVISOR', 'SPV', 'HOD'],
+  ROLES: ['STAFF', 'SUPERVISOR', 'SPV', 'HOD', 'FINANCE'],
 
   WAREHOUSES: {
     EPIC: {
@@ -43,9 +43,77 @@ const CONFIG = {
     DAFTAR_PENGGUNA: 'Daftar_Pengguna',
     MASTER_OUTLET: 'Master_Outlet',
     HR_WATCHLIST_CABANG: 'HR_Watchlist_Cabang',
-    REKAP_SO_MASTER: 'Rekap_SO_Master'
+    REKAP_SO_MASTER: 'Rekap_SO_Master',
+    MASTER_HPP: 'Master_HPP',
+
+    // Tab HPP pada DB_CV_EPIC & DB_PT_GEA
+    HPP_LAYER: 'HPP_Layer',
+    HPP_MUTASI: 'HPP_Mutasi'
   }
 };
+
+/**
+ * Header tetap tab Master_HPP (DB_MASTER). Jangan mengubah urutan/nama tanpa
+ * migrasi data, karena seluruh perhitungan HPP membaca kolom berdasarkan nama.
+ */
+const MASTER_HPP_HEADERS = [
+  'Entitas',
+  'Kode_SKU',
+  'Nama_Barang',
+  'Kategori',
+  'Satuan',
+  'Harga_HPP_FIFO',
+  'Harga_HPP_Rata2',
+  'Harga_HPP_Override',
+  'Pakai_Override',
+  'Harga_HPP_Aktif',
+  'Qty_Layer_Aktif',
+  'Qty_Layer_Karantina',
+  'Nilai_Persediaan',
+  'Metode',
+  'Sumber',
+  'Status',
+  'Berlaku_Mulai',
+  'Updated_At',
+  'Updated_By',
+  'Catatan'
+];
+
+/**
+ * Header tetap tab HPP_Layer pada masing-masing spreadsheet entitas.
+ * Layer bersifat per gudang (EPIC/GEA) agar tidak ada kontensi tulis DB_MASTER.
+ */
+const HPP_LAYER_HEADERS = [
+  'ID_Layer',
+  'Layer_Key',
+  'Entitas',
+  'Kode_SKU',
+  'Tanggal_Masuk',
+  'Referensi_ID',
+  'Jenis_Sumber',
+  'Status_Stok',
+  'Qty_Masuk',
+  'Qty_Sisa',
+  'Harga_HPP',
+  'Nilai_Sisa',
+  'Updated_At'
+];
+
+/**
+ * Header tetap ledger konsumsi/rollback layer HPP.
+ */
+const HPP_MUTASI_HEADERS = [
+  'ID_HPP_Mutasi',
+  'Tanggal',
+  'Entitas',
+  'Kode_SKU',
+  'Jenis_Transaksi',
+  'Referensi_ID',
+  'Qty',
+  'Total_Nilai',
+  'Detail_Layer_JSON',
+  'PIC'
+];
 
 const OPERATIONAL_WAREHOUSE_CODES = ['EPIC', 'GEA'];
 

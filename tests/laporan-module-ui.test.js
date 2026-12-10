@@ -56,6 +56,9 @@ test('mod-laporan.js mendaftarkan modul SPA laporan dan memount UI ke panel', fu
   const panel = {
     innerHTML: '',
     querySelector: function (selector) {
+      if (selector === '#laporan-menu') {
+        return this.innerHTML.indexOf('id="laporan-menu"') !== -1 ? {} : null;
+      }
       if (selector === '#laporan-ctrl') {
         return this.innerHTML.indexOf('id="laporan-ctrl"') !== -1 ? {} : null;
       }
@@ -65,7 +68,8 @@ test('mod-laporan.js mendaftarkan modul SPA laporan dan memount UI ke panel', fu
 
   definition.mount(panel);
 
-  assert.ok(panel.innerHTML.indexOf('id="laporan-ctrl"') !== -1, 'control panel harus dirender');
+  assert.ok(panel.innerHTML.indexOf('id="laporan-menu"') !== -1, 'menu kartu laporan harus dirender');
+  assert.ok(panel.innerHTML.indexOf('id="laporan-filter"') !== -1, 'filter laporan harus dirender');
   assert.ok(panel.innerHTML.indexOf('id="laporan-preview"') !== -1, 'preview harus dirender');
   assert.ok(panel.innerHTML.indexOf('id="laporan-ttd-modal"') !== -1, 'modal TTD harus dirender');
   assert.equal(loaded.initOptions().root, panel, 'init harus di-scope ke panel modul');
@@ -76,20 +80,25 @@ test('markup filter modul SPA memakai rentang tanggal 2 kolom dan slot WhatsApp'
   const loaded = loadModule();
   const panel = {
     innerHTML: '',
-    querySelector: function () { return this.innerHTML.indexOf('id="laporan-ctrl"') !== -1 ? {} : null; }
+    querySelector: function () { return this.innerHTML.indexOf('id="laporan-menu"') !== -1 ? {} : null; }
   };
 
   loaded.registered.mount(panel);
   const markup = panel.innerHTML;
 
-  assert.match(markup, /class="laporan-filter__row laporan-filter__row--range"/);
   assert.match(markup, /id="laporan-tgl-dari"/);
   assert.match(markup, /id="laporan-tgl-sampai"/);
-  assert.match(markup, /class="laporan-filter__btn laporan-filter__btn--primary"/);
+  assert.match(markup, /id="laporan-produk"/);
+  assert.match(markup, /id="laporan-preview-btn"/);
   assert.match(markup, /id="laporan-preview-spinner"[^>]*hidden/);
   assert.match(markup, /id="laporan-wa-btn"/);
-  assert.match(markup, /class="laporan-filter__btn laporan-filter__btn--ghost"[^>]*id="laporan-wa-btn"|id="laporan-wa-btn"[^>]*class="laporan-filter__btn laporan-filter__btn--ghost"/);
-  assert.match(markup, /data-type="baso"[^>]*data-requires-role="SUPERVISOR"[^>]*hidden/);
+  assert.match(markup, /id="laporan-unduh-csv"/);
+  assert.match(markup, /id="laporan-unduh-excel"/);
+  assert.match(markup, /data-report-menu="so"[^>]*data-requires-role="HPP"|data-requires-role="HPP"[^>]*data-report-menu="so"/);
+  assert.match(markup, /data-report-menu="kartu-stok"/);
+  assert.match(markup, /data-report-menu="persediaan"/);
+  assert.match(markup, /data-report-menu="penerimaan"/);
+  assert.match(markup, /data-report-menu="barang-keluar"/);
 });
 
 test('sidebar cv-epic.html dan pt-gea.html memuat menu Laporan satu grup Operasional', function () {
@@ -127,24 +136,27 @@ test('laporan.html tetap kompatibel dan memakai CSS/filter baru', function () {
   assert.ok(html.indexOf('<body data-theme="light" class="laporan-shell">') !== -1);
   assert.match(html, /<link rel="stylesheet" href="css\/laporan\.css\?v=20261205-final">/);
   assert.match(html, /<script src="js\/laporan\.js\?v=20261205-final"><\/script>/);
-  assert.match(html, /class="laporan-filter__row laporan-filter__row--range"/);
+  assert.match(html, /id="laporan-menu"/);
+  assert.match(html, /id="laporan-filter"/);
   assert.match(html, /id="laporan-tgl-dari"/);
   assert.match(html, /id="laporan-tgl-sampai"/);
-  assert.match(html, /class="laporan-filter__btn laporan-filter__btn--primary" id="laporan-preview-btn"/);
+  assert.match(html, /id="laporan-produk"/);
+  assert.match(html, /id="laporan-preview-btn"/);
   assert.match(html, /id="laporan-preview-spinner"[^>]*hidden/);
   assert.match(html, /id="laporan-wa-btn"/);
-
-  const ghostButtons = html.match(/class="laporan-filter__btn laporan-filter__btn--ghost"/g) || [];
-  assert.ok(ghostButtons.length >= 4, 'semua tombol ghost harus memakai class dasar');
+  assert.match(html, /id="laporan-unduh-excel"/);
+  assert.match(html, /WMS\.laporan\.tampilkanLaporan\(\)/);
+  assert.match(html, /data-report-menu="so"/);
+  assert.match(html, /data-report-menu="persediaan"/);
 });
 
 test('css/laporan.css memakai layout 2 kolom dan menyembunyikan spinner default', function () {
   const css = read(path.join('css', 'laporan.css'));
 
-  assert.match(css, /\.laporan-filter__row--range\s*\{\s*display:\s*grid;\s*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/);
-  assert.equal(css.indexOf('120px 1fr auto'), -1, 'grid 3 kolom lama tidak boleh tersisa');
+  assert.match(css, /\.laporan-menu__grid\s*\{/);
+  assert.match(css, /\.laporan-filter__grid\s*\{/);
   assert.match(css, /\.spinner\[hidden\]\s*\{\s*display:\s*none\s*!important;/);
-  assert.match(css, /\.laporan-tab\[hidden\]\s*\{\s*display:\s*none\s*!important;/);
+  assert.match(css, /\.kpi-card--highlight/);
   assert.match(css, /@media \(max-width: 720px\)/);
 });
 
@@ -152,7 +164,7 @@ test('laporan.js menyembunyikan BASO untuk non-supervisor dan mengelola spinner'
   const source = read(path.join('js', 'laporan.js'));
 
   assert.match(source, /function canViewBaso\(\)/);
-  assert.match(source, /\['SUPERVISOR', 'SPV', 'HOD'\]/);
+  assert.match(source, /canAccessHppFinance\(\)/);
   assert.match(source, /function syncBasoTabVisibility\(\)/);
   assert.match(source, /function setPreviewLoading\(loading\)/);
   assert.match(source, /spinner\.hidden = !loading/);

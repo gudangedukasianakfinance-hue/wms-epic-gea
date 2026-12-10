@@ -92,6 +92,17 @@ test('WMS.auth.isMonitoringViewer setara untuk SUPERVISOR, SPV, dan HOD', functi
   assert.equal(auth.isMonitoringViewer(''), false);
 });
 
+test('WMS.auth.canAccessHppFinance hanya membuka SUPERVISOR/SPV/HOD/FINANCE', function () {
+  const auth = loadAuth();
+  assert.equal(auth.canAccessHppFinance('SUPERVISOR'), true);
+  assert.equal(auth.canAccessHppFinance('SPV'), true);
+  assert.equal(auth.canAccessHppFinance('HOD'), true);
+  assert.equal(auth.canAccessHppFinance('FINANCE'), true);
+  assert.equal(auth.canAccessHppFinance('finance'), true);
+  assert.equal(auth.canAccessHppFinance('STAFF'), false);
+  assert.equal(auth.canAccessHppFinance(''), false);
+});
+
 test('shell sidebar/topbar menerapkan Laporan semua role dan Monitoring setara SUPERVISOR/SPV/HOD', function () {
   ['cv-epic.html', 'pt-gea.html'].forEach(function (fileName) {
     const html = read(fileName);
@@ -130,7 +141,7 @@ test('buildWhatsAppText menghasilkan format valid untuk 5 jenis laporan', functi
     { Kode_SKU: 'SKU-2', Nama_Barang: 'Barang B', Lokasi_Rak: 'A2', Stok_Aktif: 10, Stok_Karantina: 0 }
   ], 'rekap-stok', commonMeta);
   assert.match(rekap, /\*LAPORAN OPERASIONAL GUDANG — CV EPIC\*/);
-  assert.match(rekap, /Jenis: \*Rekapitulasi Stok Akhir\*/);
+  assert.match(rekap, /Jenis: \*Laporan Rincian Persediaan\*/);
   assert.match(rekap, /Total SKU: 2/);
   assert.match(rekap, /Total Stok Aktif: 12/);
   assert.match(rekap, /SKU-1/);
@@ -138,7 +149,7 @@ test('buildWhatsAppText menghasilkan format valid untuk 5 jenis laporan', functi
   const mutasi = build([
     { Tanggal: '2026-05-01', Kode_SKU: 'SKU-1', Jenis_Transaksi: 'INBOUND', Qty_Masuk: 5, Qty_Keluar: 0, Saldo_Akhir: 5 }
   ], 'mutasi', commonMeta);
-  assert.match(mutasi, /Mutasi Barang \(Kartu Stok\)/);
+  assert.match(mutasi, /Laporan Kartu Stok/);
   assert.match(mutasi, /Total Mutasi: 1/);
   assert.match(mutasi, /Qty Masuk: 5/);
   assert.match(mutasi, /SKU-1/);
@@ -146,7 +157,7 @@ test('buildWhatsAppText menghasilkan format valid untuk 5 jenis laporan', functi
   const outbound = build([
     { No_DO: 'DO-001', Tujuan_Customer: 'Toko A', Kode_SKU: 'SKU-1', Qty: 3, Status_Kirim: 'DELIVERED', Status_OTD: 'ONTIME' }
   ], 'outbound', commonMeta);
-  assert.match(outbound, /Outbound & Kinerja OTD/);
+  assert.match(outbound, /Laporan Barang Keluar/);
   assert.match(outbound, /Total Order: 1/);
   assert.match(outbound, /Baris Tepat Waktu: 1/);
   assert.match(outbound, /DO-001/);
@@ -154,7 +165,7 @@ test('buildWhatsAppText menghasilkan format valid untuk 5 jenis laporan', functi
   const inbound = build([
     { ID_Inbound: 'IN-001', Tanggal: '2026-05-02', Supplier: 'PT Supplier', Kode_SKU: 'SKU-9', Qty_RCV: 8, Status_Inbound: 'PUTAWAY_COMPLETED' }
   ], 'inbound', commonMeta);
-  assert.match(inbound, /Penerimaan Barang Masuk \(Inbound\)/);
+  assert.match(inbound, /Laporan Penerimaan Barang/);
   assert.match(inbound, /Total Penerimaan: 1/);
   assert.match(inbound, /Selesai: 1/);
   assert.match(inbound, /IN-001/);
@@ -162,7 +173,7 @@ test('buildWhatsAppText menghasilkan format valid untuk 5 jenis laporan', functi
   const baso = build([
     { Tanggal_SO: '2026-05-03', Kode_SKU: 'SKU-3', Nama_Barang: 'Barang C', Stok_Sistem: 10, Stok_Fisik: 8, Selisih: -2 }
   ], 'baso', commonMeta);
-  assert.match(baso, /BASO \(Selisih Stock Opname\)/);
+  assert.match(baso, /Laporan SO/);
   assert.match(baso, /Total Item Diperiksa: 1/);
   assert.match(baso, /Item Berselisih: 1/);
   assert.match(baso, /Selisih: -2/);

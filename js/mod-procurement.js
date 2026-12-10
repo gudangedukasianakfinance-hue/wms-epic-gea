@@ -739,12 +739,86 @@
    * Form pengajuan baru (dinamis per jenis)
    * ---------------------------------------------------------------------- */
 
+  var hppLookupCache = {};
+
+  function hppCacheKey(kodeSku) {
+    var wh = (WMS.config && WMS.config.getActiveWarehouse && WMS.config.getActiveWarehouse()) || (WMS.auth && WMS.auth.getWarehouse && WMS.auth.getWarehouse()) || 'DEFAULT';
+    return String(wh).toUpperCase() + '|' + String(kodeSku || '').trim().toUpperCase();
+  }
+
+  async function lookupHppForSku(kodeSku) {
+    var sku = String(kodeSku || '').trim().toUpperCase();
+    if (!sku) return null;
+    var key = hppCacheKey(sku);
+    if (Object.prototype.hasOwnProperty.call(hppLookupCache, key)) return hppLookupCache[key];
+    try {
+      var result = await WMS.api.request('HPP_LOOKUP', { kodeSku: sku });
+      var harga = ui.num(result && (result.hargaHppAktif != null ? result.hargaHppAktif : result.Harga_HPP_Aktif));
+      var entry = { hargaHppAktif: harga, status: String((result && result.status) || '') };
+      hppLookupCache[key] = entry;
+      return entry;
+    } catch (error) {
+      hppLookupCache[key] = null;
+      return null;
+    }
+  }
+
+  function setPriceHint(row, text, mode) {
+    var hint = row ? row.querySelector('.proc-item__price-hint') : null;
+    if (!hint) return;
+    hint.textContent = text || '';
+    hint.setAttribute('data-mode', mode || '');
+    hint.style.display = text ? 'block' : 'none';
+  }
+
+  async function applyHppAutoFill(row, kodeSku) {
+    if (!row) return;
+    var priceInput = row.querySelector('.proc-item__price');
+    if (!priceInput) return;
+    if (priceInput.dataset.manual === '1') return;
+
+    var sku = String(kodeSku || '').trim().toUpperCase();
+    row.dataset.hppSku = sku;
+    if (!sku) {
+      priceInput.dataset.autoFilled = '0';
+      setPriceHint(row, '', '');
+      return;
+    }
+
+    var info = await lookupHppForSku(sku);
+    // User may have changed SKU or typed manual while awaiting.
+    if (!row.isConnected) return;
+    if (String(row.dataset.hppSku || '') !== sku) return;
+    if (priceInput.dataset.manual === '1') return;
+
+    if (info && ui.num(info.hargaHppAktif) > 0) {
+      priceInput.dataset._autoSetting = '1';
+      priceInput.value = String(Math.round(ui.num(info.hargaHppAktif)));
+      priceInput.dataset.autoFilled = '1';
+      priceInput.dataset.manual = '0';
+      setPriceHint(row, 'Acuan HPP FIFO aktif (dapat diubah manual)', 'auto');
+      var evt = document.createEvent('Event');
+      evt.initEvent('input', true, true);
+      priceInput.dispatchEvent(evt);
+      priceInput.dataset._autoSetting = '0';
+    } else {
+      if (priceInput.dataset.autoFilled === '1') {
+        priceInput.value = '';
+        priceInput.dataset.autoFilled = '0';
+      }
+      setPriceHint(row, sku ? 'HPP FIFO belum tersedia. Isi harga manual jika perlu.' : '', 'empty');
+    }
+  }
+
   function itemRowHtml() {
     return '<div class="proc-item" data-item>' +
       '<input class="input proc-item__sku" list="procurement-sku-list" placeholder="Ketik / pilih SKU" autocomplete="off" aria-label="Kode SKU">' +
       '<input class="input proc-item__name" placeholder="Nama barang" autocomplete="off" aria-label="Nama barang">' +
       '<input class="input proc-item__qty num" type="number" min="1" step="1" placeholder="0" aria-label="Qty">' +
-      '<input class="input proc-item__price num" type="number" min="0" step="1" placeholder="0" aria-label="Harga satuan">' +
+      '<div class="proc-item__price-wrap">' +
+        '<input class="input proc-item__price num" type="number" min="0" step="1" placeholder="0" aria-label="Harga satuan" data-manual="0" data-auto-filled="0">' +
+        '<small class="proc-item__price-hint" style="display:none"></small>' +
+      '</div>' +
       '<span class="proc-item__subtotal proc-col-subtotal">Rp 0</span>' +
       '<button type="button" class="icon-btn proc-item__remove" data-remove-item aria-label="Hapus item">&times;</button>' +
     '</div>';
@@ -949,11 +1023,46 @@
               nameInput.value = String(master.Nama_Barang || '');
               row.setAttribute('data-auto-name', '1');
             }
+
+            // Auto-fill HPP saat SKU cocok master / diketik lengkap.
+            if (master && master.Kode_SKU) {
+              applyHppAutoFill(row, master.Kode_SKU).catch(function () {});
+            } else {
+              var typedSku = String(input.value || '').trim().toUpperCase();
+              var priceInput = row.querySelector('.proc-item__price');
+              if (priceInput && priceInput.dataset.manual !== '1') {
+                priceInput.dataset.autoFilled = '0';
+                setPriceHint(row, '', '');
+              }
+              row.dataset.hppSku = typedSku;
+            }
           } else if (event.target.classList.contains('proc-item__name')) {
             row.setAttribute('data-auto-name', '0');
+          } else if (event.target.classList.contains('proc-item__price')) {
+            var p = event.target;
+            // Jika input event dipicu oleh auto-fill, jangan tandai manual.
+            if (p.dataset.autoFilled === '1' && p.dataset._autoSetting === '1') {
+              // no-op
+            } else if (p.dataset.autoFilled !== '1' || document.activeElement === p) {
+              // User mengetik manual.
+              if (document.activeElement === p) {
+                p.dataset.manual = '1';
+                p.dataset.autoFilled = '0';
+                setPriceHint(row, 'Harga disesuaikan manual', 'manual');
+              }
+            }
           }
 
           refreshSummary();
+        });
+
+        list.addEventListener('change', function (event) {
+          var row = event.target.closest ? event.target.closest('[data-item]') : null;
+          if (!row) return;
+          if (event.target.classList.contains('proc-item__sku')) {
+            var sku = String(event.target.value || '').trim().toUpperCase();
+            if (sku) applyHppAutoFill(row, sku).catch(function () {});
+          }
         });
 
         list.addEventListener('click', function (event) {
@@ -1853,6 +1962,10 @@
     buildPengajuanHtml: buildPengajuanHtml,
     buildKesepakatanHtml: buildKesepakatanHtml,
     normalizeWhatsAppPhone: normalizeWhatsAppPhoneProcurement,
-    openWhatsAppModal: openWhatsAppModal
+    openWhatsAppModal: openWhatsAppModal,
+    lookupHppForSku: lookupHppForSku,
+    applyHppAutoFill: applyHppAutoFill,
+    hppLookupCache: hppLookupCache,
+    setPriceHint: setPriceHint
   };
 })(window);

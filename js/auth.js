@@ -105,6 +105,7 @@
     if (value === 'SUPERVISOR') return 'Supervisor';
     if (value === 'SPV') return 'SPV';
     if (value === 'HOD') return 'Head of Department';
+    if (value === 'FINANCE') return 'Staff Finance';
     if (value === 'STAFF') return 'Staff';
     return value || 'Pengguna';
   }
@@ -126,6 +127,20 @@
       role || (session && session.user && session.user.role) || ''
     ).toUpperCase();
     return value === 'SUPERVISOR' || value === 'SPV' || value === 'HOD';
+  }
+
+  /**
+   * Role yang boleh melihat HPP dan valuasi persediaan.
+   * FINANCE bukan supervisor gudang, tetapi boleh membaca laporan keuangan.
+   *
+   * @param {string} [role] Role opsional; default dari sesi aktif.
+   * @return {boolean} True untuk SUPERVISOR/SPV/HOD/FINANCE.
+   */
+  function canAccessHppFinance(role) {
+    var value = String(
+      role || (session && session.user && session.user.role) || ''
+    ).toUpperCase();
+    return value === 'SUPERVISOR' || value === 'SPV' || value === 'HOD' || value === 'FINANCE';
   }
 
   function roleAllowedByList(role, list) {
@@ -449,6 +464,8 @@
     getRole: function () { return (session && session.user && session.user.role) || null; },
     isSupervisor: function () { return String((session && session.user && session.user.role) || '').toUpperCase() === 'SUPERVISOR'; },
     isMonitoringViewer: isMonitoringViewer,
+    canAccessHppFinance: canAccessHppFinance,
+    isFinance: function () { return String((session && session.user && session.user.role) || '').toUpperCase() === 'FINANCE'; },
     isSoApprover: function () { var role = String((session && session.user && session.user.role) || '').toUpperCase(); return role === 'SUPERVISOR' || role === 'SPV' || role === 'HOD'; },
     canAccessWarehouse: function (code) {
       if (!session) return false;

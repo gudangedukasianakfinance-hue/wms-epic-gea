@@ -2926,6 +2926,27 @@ body.auth-gate {
   white-space: nowrap;
 }
 
+.proc-item__price-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.proc-item__price-hint {
+  font-size: 10px;
+  line-height: 1.3;
+  color: var(--text-muted);
+}
+
+.proc-item__price-hint[data-mode="auto"] {
+  color: var(--success, #2f855a);
+}
+
+.proc-item__price-hint[data-mode="manual"] {
+  color: var(--warning, #b7791f);
+}
+
 .proc-item__remove {
   color: var(--danger);
   font-size: 18px;

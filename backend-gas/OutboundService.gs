@@ -1071,6 +1071,79 @@ function dispatchOutbound(ctx) {
  * @param {{warehouse?: string, pic?: string, timestamp?: string}} [options] Opsi audit.
  * @return {{deductedCount: number, rolledBackCount: number, skippedCount: number, mutationIds: Array<string>, details: Array<Object>}}
  */
+/**
+ * Konsumsi layer FIFO untuk satu baris outbound.
+ *
+ * Dipanggil setelah stok/Kartu_Stok tertulis. Bila HppService belum dimuat
+ * (unit test lama), integrasi dilewati. Kegagalan HPP tidak boleh membatalkan
+ * pemotongan stok operasional yang sudah selesai.
+ *
+ * @param {string} warehouse Kode EPIC/GEA.
+ * @param {string} kodeSku Kode SKU.
+ * @param {string} referensiId ID_Outbound/No_DO.
+ * @param {number} qty Qty keluar.
+ * @param {string} pic Nama pelaku.
+ * @param {string} timestamp Waktu transaksi.
+ */
+function applyOutboundHppConsumption_(warehouse, kodeSku, referensiId, qty, pic, timestamp) {
+  const entitas = normalizeText_(warehouse).toUpperCase();
+
+  if (typeof HppService === 'undefined' || !HppService || typeof HppService.consume !== 'function') return;
+  if (OPERATIONAL_WAREHOUSE_CODES.indexOf(entitas) === -1) return;
+
+  try {
+    HppService.consume({
+      entitas: entitas,
+      kodeSku: kodeSku,
+      jenisTransaksi: 'OUTBOUND',
+      referensiId: referensiId,
+      qtyKeluar: qty,
+      tanggal: timestamp,
+      pic: pic
+    });
+    HppService.refresh(entitas, kodeSku, pic);
+  } catch (error) {
+    console.warn('[OUTBOUND][HPP] Gagal mengonsumsi layer ' + referensiId + '/' + kodeSku + ': ' +
+      (error && error.message ? error.message : String(error)));
+  }
+}
+
+/**
+ * Mengembalikan layer FIFO yang pernah dikonsumsi OUTBOUND (rollback/cancel).
+ *
+ * @param {string} warehouse Kode EPIC/GEA.
+ * @param {string} kodeSku Kode SKU.
+ * @param {string} referensiId ID_Outbound/No_DO.
+ * @param {string} pic Nama pelaku.
+ */
+function applyOutboundHppRestore_(warehouse, kodeSku, referensiId, pic) {
+  const entitas = normalizeText_(warehouse).toUpperCase();
+
+  if (typeof HppService === 'undefined' || !HppService || typeof HppService.restore !== 'function') return;
+  if (OPERATIONAL_WAREHOUSE_CODES.indexOf(entitas) === -1) return;
+
+  try {
+    const result = HppService.restore({
+      entitas: entitas,
+      kodeSku: kodeSku,
+      referensiId: referensiId,
+      jenisTransaksiAsal: 'OUTBOUND',
+      pic: pic
+    });
+
+    if (result && result.qtyRestored > 0) {
+      HppService.refresh(entitas, kodeSku, pic);
+    }
+  } catch (error) {
+    // 404 = outbound lama yang belum pernah mencatat mutasi HPP; stok tetap
+    // dikembalikan oleh ledger operasional sehingga tidak perlu gagal.
+    if (!error || error.code !== 404) {
+      console.warn('[OUTBOUND][HPP] Gagal restore layer ' + referensiId + '/' + kodeSku + ': ' +
+        (error && error.message ? error.message : String(error)));
+    }
+  }
+}
+
 function applyOutboundStockMovements_(spreadsheet, operations, options) {
   const opts = options || {};
   const pic = normalizeText_(opts.pic) || 'SYSTEM';
@@ -1100,6 +1173,7 @@ function applyOutboundStockMovements_(spreadsheet, operations, options) {
   const stockState = buildOutboundStockState_(stockRecords);
   const nextMutationId = createOutboundMutationIdFactory_(kartuRecords);
   const mutationRows = [];
+  const hppOperations = [];
 
   ops.forEach(function (operation) {
     const record = operation.record || {};
@@ -1143,6 +1217,7 @@ function applyOutboundStockMovements_(spreadsheet, operations, options) {
       result.mutationIds.push(mutationId);
       result.rolledBackCount++;
       result.details.push({ reference: reference, kodeSku: sku, action: 'ROLLBACK', qty: qty });
+      hppOperations.push({ action: 'RESTORE', warehouse: warehouse, kodeSku: sku, reference: reference, pic: pic });
       return;
     }
 
@@ -1196,6 +1271,7 @@ function applyOutboundStockMovements_(spreadsheet, operations, options) {
     result.mutationIds.push(mutationId);
     result.deductedCount++;
     result.details.push({ reference: reference, kodeSku: sku, action: 'DEDUCT', qty: qty });
+    hppOperations.push({ action: 'CONSUME', warehouse: warehouse, kodeSku: sku, reference: reference, qty: qty, pic: pic, timestamp: timestamp });
   });
 
   writeOutboundStockState_(stockRecords, stockState, timestamp);
@@ -1205,6 +1281,14 @@ function applyOutboundStockMovements_(spreadsheet, operations, options) {
       .getRange(kartuRecords.sheet.getLastRow() + 1, 1, mutationRows.length, kartuRecords.headers.length)
       .setValues(mutationRows);
   }
+
+  hppOperations.forEach(function (op) {
+    if (op.action === 'CONSUME') {
+      applyOutboundHppConsumption_(op.warehouse, op.kodeSku, op.reference, op.qty, op.pic, op.timestamp);
+    } else if (op.action === 'RESTORE') {
+      applyOutboundHppRestore_(op.warehouse, op.kodeSku, op.reference, op.pic);
+    }
+  });
 
   return result;
 }
@@ -1360,6 +1444,8 @@ function applyOutboundPickStockDeduction_(spreadsheet, record, qty, options) {
     refKey,
     key
   );
+
+  applyOutboundHppConsumption_(warehouse, sku, idOutbound, qty, pic, timestamp);
 
   // === 6. KEMBALIKAN RESULT ===
   return {

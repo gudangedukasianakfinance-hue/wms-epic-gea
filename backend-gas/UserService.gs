@@ -16,7 +16,7 @@ const USER_CONFIG = {
   USERNAME_MAX_LENGTH: 50,
   NAMA_MAX_LENGTH: 100,
   PIN_HASH_PATTERN: /^[a-fA-F0-9]{64}$/,
-  ROLES: ['STAFF', 'SUPERVISOR', 'SPV', 'HOD'],
+  ROLES: ['STAFF', 'SUPERVISOR', 'SPV', 'HOD', 'FINANCE'],
   WAREHOUSE_ACCESS: ['EPIC', 'GEA', 'ALL'],
   STATUSES: ['AKTIF', 'NONAKTIF']
 };
@@ -371,7 +371,7 @@ function validateRole_(value) {
   const role = normalizeText_(value).toUpperCase();
 
   if (USER_CONFIG.ROLES.indexOf(role) === -1) {
-    throw createAppError(400, 'Role harus STAFF, SUPERVISOR, SPV, atau HOD.');
+    throw createAppError(400, 'Role harus STAFF, SUPERVISOR, SPV, HOD, atau FINANCE.');
   }
 
   return role;

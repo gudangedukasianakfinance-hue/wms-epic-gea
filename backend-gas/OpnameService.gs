@@ -1204,6 +1204,42 @@ function approveOrRejectOpname(ctx) {
       });
 
       idMutasi = mutation.idMutasi;
+
+      try {
+        if (typeof HppService !== 'undefined' && HppService) {
+          if (selisih > 0 && typeof HppService.createLayer === 'function') {
+            const hppHarga = (typeof resolveInboundUnitCost_ === 'function')
+              ? resolveInboundUnitCost_({ entitas: warehouse, kodeSku: kodeSku, referensiPo: '' })
+              : 0;
+            HppService.createLayer({
+              entitas: warehouse,
+              layerKey: warehouse + '|ADJUSTMENT_SO|' + idSo + '|' + kodeSku + '|AKTIF',
+              kodeSku: kodeSku,
+              tanggalMasuk: timestamp,
+              referensiId: idSo,
+              jenisSumber: 'ADJUSTMENT_SO',
+              statusStok: 'AKTIF',
+              qtyMasuk: selisih,
+              hargaHpp: hppHarga
+            });
+            if (typeof HppService.refresh === 'function') HppService.refresh(warehouse, kodeSku, pic);
+          } else if (selisih < 0 && typeof HppService.consume === 'function') {
+            HppService.consume({
+              entitas: warehouse,
+              kodeSku: kodeSku,
+              jenisTransaksi: 'ADJUSTMENT_SO',
+              referensiId: idSo,
+              qtyKeluar: Math.abs(selisih),
+              tanggal: timestamp,
+              pic: pic
+            });
+            if (typeof HppService.refresh === 'function') HppService.refresh(warehouse, kodeSku, pic);
+          }
+        }
+      } catch (hppError) {
+        console.warn('[SO][HPP] Gagal memproses layer ' + idSo + ': ' +
+          (hppError && hppError.message ? hppError.message : String(hppError)));
+      }
     }
   }
 
@@ -1837,6 +1873,44 @@ function decideSoDashboardSession(ctx) {
             saldoAkhir: saldoAkhir,
             pic: pic
           });
+
+          // HPP FIFO: selisih plus menambah layer ADJUSTMENT_SO; selisih minus
+          // mengonsumsi layer FIFO tertua. Kegagalan HPP tidak mengubah stok.
+          try {
+            if (typeof HppService !== 'undefined' && HppService) {
+              if (selisih > 0 && typeof HppService.createLayer === 'function') {
+                const hppHarga = (typeof resolveInboundUnitCost_ === 'function')
+                  ? resolveInboundUnitCost_({ entitas: warehouse, kodeSku: kodeSku, referensiPo: '' })
+                  : 0;
+                HppService.createLayer({
+                  entitas: warehouse,
+                  layerKey: warehouse + '|ADJUSTMENT_SO|' + idSo + '|' + kodeSku + '|AKTIF',
+                  kodeSku: kodeSku,
+                  tanggalMasuk: timestamp,
+                  referensiId: idSo,
+                  jenisSumber: 'ADJUSTMENT_SO',
+                  statusStok: 'AKTIF',
+                  qtyMasuk: selisih,
+                  hargaHpp: hppHarga
+                });
+                if (typeof HppService.refresh === 'function') HppService.refresh(warehouse, kodeSku, pic);
+              } else if (selisih < 0 && typeof HppService.consume === 'function') {
+                HppService.consume({
+                  entitas: warehouse,
+                  kodeSku: kodeSku,
+                  jenisTransaksi: 'ADJUSTMENT_SO',
+                  referensiId: idSo,
+                  qtyKeluar: Math.abs(selisih),
+                  tanggal: timestamp,
+                  pic: pic
+                });
+                if (typeof HppService.refresh === 'function') HppService.refresh(warehouse, kodeSku, pic);
+              }
+            }
+          } catch (hppError) {
+            console.warn('[SO][HPP] Gagal memproses layer ' + idSo + ': ' +
+              (hppError && hppError.message ? hppError.message : String(hppError)));
+          }
         }
 
         approvalFields.Stok_Sistem = saldoAwal;

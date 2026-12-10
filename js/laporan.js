@@ -34,13 +34,17 @@
     WA_PHONE: 'wms.laporan.wa.phone.v1'
   };
 
+  // FINANCE boleh membuka Pusat Laporan (lihat whitelist laporan.html), tetapi
+  // pengaturan tanda tangan/arsip tetap khusus role operasional.
   var ROLE_DITERIMA = ['STAFF', 'SUPERVISOR', 'SPV', 'HOD'];
 
   var state = {
     root: null,
     entityCode: '',
     entity: null,
-    jenisSaatIni: 'rekap-stok',
+    jenisSaatIni: 'persediaan',
+    selectedReport: '',
+    reportLoaded: false,
     isArchiveMode: false,
     archiveId: '',
     archiveSpreadsheetId: '',
@@ -50,58 +54,79 @@
     initialized: false,
     sessionEventsBound: false,
     userRole: '',
-    data: []
+    data: [],
+    summary: null,
+    canViewValue: false
   };
 
+  var REPORT_MENU = [
+    { key: 'so', label: 'Laporan SO', desc: 'Berita Acara & Hasil Stock Opname', requiresHpp: true },
+    { key: 'kartu-stok', label: 'Laporan Kartu Stok', desc: 'Riwayat Mutasi Masuk, Keluar & Saldo Berjalan' },
+    { key: 'persediaan', label: 'Laporan Rincian Persediaan', desc: 'Posisi Stok & Valuasi Nilai Persediaan Finance' },
+    { key: 'penerimaan', label: 'Laporan Penerimaan Barang', desc: 'Rekap Inbound, QC Pass & Karantina' },
+    { key: 'barang-keluar', label: 'Laporan Barang Keluar', desc: 'Rekap Outbound Pengiriman Outlet & OTD' }
+  ];
+
   /**
-   * Definisi tiap jenis laporan: nama tampilan, route backend, dan kolom.
-   * Route sengaja memakai endpoint yang sudah ada di backend-gas/Code.gs,
-   * bukan REPORT_DATA yang tidak pernah didaftarkan.
+   * Definisi 5 jenis laporan fase 3 + alias kompatibilitas.
    */
   var JENIS_LAPORAN = {
-    'rekap-stok': {
-      nama: 'Rekapitulasi Stok Akhir',
-      route: 'INVENTORY_LIST',
+    'so': {
+      nama: 'Laporan SO',
+      route: 'REPORT_DATA',
+      reportType: 'so',
+      archiveType: 'so',
+      kolom: [
+        { field: 'ID_Sesi', header: 'ID Sesi' },
+        { field: 'Tanggal_Mulai', header: 'Tanggal' },
+        { field: 'Status_Sesi', header: 'Status' },
+        { field: 'Total_Item', header: 'Total Item', type: 'number' },
+        { field: 'Total_Selisih_Plus', header: 'Selisih (+)', type: 'number' },
+        { field: 'Total_Selisih_Minus', header: 'Selisih (-)', type: 'number' },
+        { field: 'PIC', header: 'PIC' }
+      ]
+    },
+    'kartu-stok': {
+      nama: 'Laporan Kartu Stok',
+      route: 'KARTU_STOK',
+      reportType: 'kartu-stok',
+      archiveType: 'kartu-stok',
+      kolom: [
+        { field: 'Tanggal', header: 'Tanggal' },
+        { field: 'Kode_SKU', header: 'Kode SKU' },
+        { field: 'Nama_Barang', header: 'Nama Barang' },
+        { field: 'Jenis_Transaksi', header: 'Jenis' },
+        { field: 'Referensi_ID', header: 'Referensi' },
+        { field: 'Tujuan', header: 'Tujuan / Keterangan' },
+        { field: 'Qty_Masuk', header: 'Masuk', type: 'number' },
+        { field: 'Qty_Keluar', header: 'Keluar', type: 'number' },
+        { field: 'Saldo_Akhir', header: 'Saldo Akhir', type: 'number' },
+        { field: 'PIC', header: 'PIC' }
+      ]
+    },
+    'persediaan': {
+      nama: 'Laporan Rincian Persediaan',
+      route: 'REPORT_DATA',
+      reportType: 'persediaan',
+      archiveType: 'persediaan',
       kolom: [
         { field: 'Kode_SKU', header: 'Kode SKU' },
         { field: 'Nama_Barang', header: 'Nama Barang' },
         { field: 'Lokasi_Rak', header: 'Lokasi Rak' },
-        { field: 'Stok_Aktif', header: 'Stok Aktif' },
-        { field: 'Stok_Karantina', header: 'Stok Karantina' },
+        { field: 'Stok_Aktif', header: 'Stok Aktif', type: 'number' },
+        { field: 'Stok_Karantina', header: 'Stok Karantina', type: 'number' },
+        { field: 'Harga_HPP', header: 'Harga HPP', type: 'currency', financeOnly: true },
+        { field: 'Nilai_Aktif', header: 'Nilai Aktif', type: 'currency', financeOnly: true },
+        { field: 'Nilai_Karantina', header: 'Nilai Karantina', type: 'currency', financeOnly: true },
+        { field: 'Total_Nilai_Persediaan', header: 'Total Nilai Persediaan', type: 'currency', financeOnly: true },
         { field: 'Last_Update', header: 'Update Terakhir' }
       ]
     },
-    mutasi: {
-      nama: 'Mutasi Barang (Kartu Stok)',
-      route: 'KARTU_STOK',
-      kolom: [
-        { field: 'Tanggal', header: 'Tanggal' },
-        { field: 'Kode_SKU', header: 'Kode SKU' },
-        { field: 'Jenis_Transaksi', header: 'Jenis' },
-        { field: 'Referensi_ID', header: 'Referensi' },
-        { field: 'Qty_Masuk', header: 'Masuk' },
-        { field: 'Qty_Keluar', header: 'Keluar' },
-        { field: 'Saldo_Akhir', header: 'Saldo Akhir' },
-        { field: 'PIC', header: 'PIC' }
-      ]
-    },
-    outbound: {
-      nama: 'Outbound & Kinerja OTD',
-      route: 'OUTBOUND_LIST',
-      kolom: [
-        { field: 'No_DO', header: 'No. DO' },
-        { field: 'Tujuan_Customer', header: 'Tujuan' },
-        { field: 'Kode_SKU', header: 'Kode SKU' },
-        { field: 'Qty', header: 'Qty' },
-        { field: 'Tgl_Target_Kirim', header: 'Target Kirim' },
-        { field: 'Tgl_Aktual_Tiba', header: 'Aktual Tiba' },
-        { field: 'Status_Kirim', header: 'Status Kirim' },
-        { field: 'Status_OTD', header: 'Status OTD' }
-      ]
-    },
-    inbound: {
-      nama: 'Penerimaan Barang Masuk (Inbound)',
-      route: 'INBOUND_LIST',
+    'penerimaan': {
+      nama: 'Laporan Penerimaan Barang',
+      route: 'REPORT_DATA',
+      reportType: 'penerimaan',
+      archiveType: 'penerimaan',
       kolom: [
         { field: 'ID_Inbound', header: 'ID Inbound' },
         { field: 'Tanggal', header: 'Tanggal' },
@@ -109,24 +134,62 @@
         { field: 'Supplier', header: 'Supplier' },
         { field: 'Kode_SKU', header: 'Kode SKU' },
         { field: 'Nama_Barang', header: 'Nama Barang' },
-        { field: 'Qty_RCV', fallbackField: 'Qty_Terima', header: 'Qty Terima' },
+        { field: 'Qty_RCV', fallbackField: 'Qty_Terima', header: 'Qty Terima', type: 'number' },
+        { field: 'Qty_QC_Pass', header: 'QC Pass', type: 'number' },
+        { field: 'Qty_Karantina', header: 'Karantina', type: 'number' },
         { field: 'Status_Inbound', header: 'Status' }
       ]
     },
-    baso: {
-      nama: 'BASO (Selisih Stock Opname)',
-      route: 'SO_DASHBOARD_SUMMARY',
+    'barang-keluar': {
+      nama: 'Laporan Barang Keluar',
+      route: 'REPORT_DATA',
+      reportType: 'barang-keluar',
+      archiveType: 'barang-keluar',
       kolom: [
-        { field: 'ID_SO', header: 'ID SO' },
-        { field: 'Tanggal_SO', header: 'Tanggal SO' },
+        { field: 'No_DO', header: 'No. DO' },
+        { field: 'Tanggal_Dispatch', fallbackField: 'Tanggal_Pick', header: 'Tanggal' },
+        { field: 'Tujuan_Customer', header: 'Tujuan' },
         { field: 'Kode_SKU', header: 'Kode SKU' },
         { field: 'Nama_Barang', header: 'Nama Barang' },
-        { field: 'Stok_Sistem', header: 'Stok Sistem' },
-        { field: 'Stok_Fisik', header: 'Stok Fisik' },
-        { field: 'Selisih', header: 'Selisih' },
-        { field: 'Status_SO', header: 'Status' }
+        { field: 'Qty', header: 'Qty', type: 'number' },
+        { field: 'Status_Kirim', header: 'Status Kirim' },
+        { field: 'Status_OTD', header: 'Status OTD' }
       ]
     }
+  };
+
+  // Alias kompatibilitas lama
+  JENIS_LAPORAN['rekap-stok'] = {
+    nama: 'Laporan Rincian Persediaan',
+    route: 'INVENTORY_LIST',
+    reportType: 'persediaan',
+    archiveType: 'persediaan',
+    kolom: JENIS_LAPORAN.persediaan.kolom
+  };
+  JENIS_LAPORAN.mutasi = {
+    nama: 'Laporan Kartu Stok',
+    route: 'KARTU_STOK',
+    reportType: 'kartu-stok',
+    archiveType: 'kartu-stok',
+    kolom: JENIS_LAPORAN['kartu-stok'].kolom
+  };
+  JENIS_LAPORAN.outbound = Object.assign({}, JENIS_LAPORAN['barang-keluar'], { nama: 'Laporan Barang Keluar', route: 'OUTBOUND_LIST' });
+  JENIS_LAPORAN.inbound = Object.assign({}, JENIS_LAPORAN.penerimaan, { nama: 'Laporan Penerimaan Barang', route: 'INBOUND_LIST' });
+  JENIS_LAPORAN.baso = {
+    nama: 'Laporan SO',
+    route: 'SO_DASHBOARD_SUMMARY',
+    reportType: 'so',
+    archiveType: 'so',
+    kolom: [
+      { field: 'ID_SO', header: 'ID SO' },
+      { field: 'Tanggal_SO', header: 'Tanggal SO' },
+      { field: 'Kode_SKU', header: 'Kode SKU' },
+      { field: 'Nama_Barang', header: 'Nama Barang' },
+      { field: 'Stok_Sistem', header: 'Stok Sistem', type: 'number' },
+      { field: 'Stok_Fisik', header: 'Stok Fisik', type: 'number' },
+      { field: 'Selisih', header: 'Selisih', type: 'number' },
+      { field: 'Status_SO', header: 'Status' }
+    ]
   };
 
   /* ========================================================================
@@ -258,6 +321,7 @@
       SUPERVISOR: 'Supervisor',
       SPV: 'SPV',
       HOD: 'HOD',
+      FINANCE: 'Staff Finance',
       ADMIN: 'Admin',
       OWNER: 'Owner',
       STAFF: 'Staff'
@@ -486,12 +550,10 @@
   }
 
   /**
-   * BASO membaca SO_DASHBOARD_SUMMARY yang hanya boleh diakses SUPERVISOR
-   * (termasuk SPV/HOD). STAFF tidak boleh melihat tab ini agar tidak
-   * mendapatkan error 403 dari backend.
+   * Laporan SO / valuasi finance hanya untuk SUPERVISOR/SPV/HOD/FINANCE.
    */
   function canViewBaso() {
-    return ['SUPERVISOR', 'SPV', 'HOD'].indexOf(getUserRole()) !== -1;
+    return canAccessHppFinance();
   }
 
   function syncBasoTabVisibility() {
@@ -520,6 +582,138 @@
     }
 
     return allowed;
+  }
+
+  function setEntityBanner() {
+    var title = byId('laporan-entity-title');
+    var entity = state.entity || (WMS.warehouses && WMS.warehouses[state.entityCode]) || {};
+    var name = entity.company || entity.name || (state.entityCode === 'GEA' ? 'PT GEA' : 'CV EPIC');
+    if (title) title.textContent = 'ENTITAS AKTIF: ' + name;
+    Array.prototype.forEach.call(queryAll('[data-entity-switch]'), function (btn) {
+      var code = String(btn.getAttribute('data-entity-switch') || '').toUpperCase();
+      btn.classList.toggle('is-active', code === state.entityCode);
+    });
+  }
+
+  function canSwitchEntity() {
+    var session = resolveSessionData();
+    var access = String((session && session.user && session.user.aksesGudang) || '').toUpperCase();
+    return access === 'ALL';
+  }
+
+  function syncEntitySwitch() {
+    var wrap = byId('laporan-entity-switch');
+    if (!wrap) { setEntityBanner(); return; }
+    wrap.hidden = !canSwitchEntity();
+    setEntityBanner();
+  }
+
+  async function loadProductOptions() {
+    var select = byId('laporan-produk');
+    if (!select) return;
+    var current = String(select.value || 'ALL');
+    var items = [];
+    try {
+      if (WMS.master && typeof WMS.master.load === 'function') {
+        items = await WMS.master.load();
+      } else {
+        var res = await requestApi('GET_MASTER_DATA', {});
+        items = extractItems(res);
+      }
+    } catch (error) { items = []; }
+    var options = ['<option value="ALL">Semua Produk</option>'];
+    (items || []).forEach(function (item) {
+      var sku = String((item && (item.Kode_SKU || item.kodeSku)) || '').trim().toUpperCase();
+      var nama = String((item && (item.Nama_Barang || item.namaBarang)) || '').trim();
+      if (!sku) return;
+      options.push('<option value="' + escapeHtml(sku) + '">' + escapeHtml(sku + (nama ? ' - ' + nama : '')) + '</option>');
+    });
+    select.innerHTML = options.join('');
+    if (current && Array.prototype.some.call(select.options, function (o) { return o.value === current; })) {
+      select.value = current;
+    }
+  }
+
+  function showReportMenu() {
+    var menu = byId('laporan-menu');
+    var filter = byId('laporan-filter');
+    var preview = byId('laporan-preview');
+    if (menu) menu.hidden = false;
+    if (filter) filter.hidden = true;
+    if (preview) preview.hidden = true;
+    state.selectedReport = '';
+    state.reportLoaded = false;
+    state.data = [];
+    setPreviewActionsVisible(false, 0);
+    syncEntitySwitch();
+  }
+
+  function showReportFilter(jenis) {
+    var menu = byId('laporan-menu');
+    var filter = byId('laporan-filter');
+    var preview = byId('laporan-preview');
+    var config = JENIS_LAPORAN[jenis] || JENIS_LAPORAN.persediaan;
+    state.jenisSaatIni = jenis;
+    state.selectedReport = jenis;
+    state.reportLoaded = false;
+    state.data = [];
+    if (menu) menu.hidden = true;
+    if (filter) filter.hidden = false;
+    if (preview) preview.hidden = false;
+    var title = byId('laporan-selected-title');
+    var desc = byId('laporan-selected-desc');
+    if (title) title.textContent = config.nama || jenis;
+    if (desc) desc.textContent = 'Pilih periode dan produk, lalu klik Tampilkan Laporan. Data tidak dimuat sebelum tombol diklik.';
+    renderPreviewHeader('');
+    renderTable([], jenis);
+    renderKpi([]);
+    setPreviewActionsVisible(false, 0);
+    syncEntitySwitch();
+    loadProductOptions().catch(function () {});
+  }
+
+  function bindReportMenu() {
+    Array.prototype.forEach.call(queryAll('[data-report-menu]'), function (btn) {
+      if (btn.getAttribute('data-bound') === '1') return;
+      btn.setAttribute('data-bound', '1');
+      var jenis = String(btn.getAttribute('data-report-menu') || '');
+      var requiresHpp = btn.getAttribute('data-requires-role') === 'HPP';
+      if (requiresHpp && !canViewBaso()) {
+        btn.hidden = true;
+        btn.style.display = 'none';
+      }
+      btn.addEventListener('click', function () {
+        if (requiresHpp && !canViewBaso()) {
+          toast('Laporan ini hanya untuk Supervisor / Finance.', 'warning');
+          return;
+        }
+        showReportFilter(jenis);
+      });
+    });
+
+    var back = byId('laporan-back-menu');
+    if (back && back.getAttribute('data-bound') !== '1') {
+      back.setAttribute('data-bound', '1');
+      back.addEventListener('click', function () { showReportMenu(); });
+    }
+
+    Array.prototype.forEach.call(queryAll('[data-entity-switch]'), function (btn) {
+      if (btn.getAttribute('data-bound') === '1') return;
+      btn.setAttribute('data-bound', '1');
+      btn.addEventListener('click', async function () {
+        var code = String(btn.getAttribute('data-entity-switch') || '').toUpperCase();
+        if (code !== 'EPIC' && code !== 'GEA') return;
+        setEntityOption(code);
+        syncEntitySwitch();
+        await loadProductOptions();
+        state.data = [];
+        state.reportLoaded = false;
+        renderTable([], state.jenisSaatIni);
+        renderKpi([]);
+        setPreviewActionsVisible(false, 0);
+        showBanner('<div style="background:#eff6ff;color:#1e40af;padding:10px 14px;border-radius:8px;margin-bottom:16px;font-weight:700;">Entitas aktif: ' + escapeHtml(code === 'GEA' ? 'PT GEA' : 'CV EPIC') + '. Data ditampilkan terpisah.</div>');
+      });
+    });
   }
 
   function setPreviewLoading(loading) {
@@ -627,7 +821,7 @@
   }
 
   function renderPeriodeOptions(activePeriod, archives) {
-    var select = byId('laporan-periode');
+    var select = byId('laporan-periode-select') || byId('laporan-periode');
     if (!select) return;
 
     var previous = select.value;
@@ -638,7 +832,7 @@
     select.innerHTML = '';
 
     var firstOption = document.createElement('option');
-    firstOption.value = 'active';
+    firstOption.value = 'live';
     firstOption.textContent = activeLabel;
     select.appendChild(firstOption);
 
@@ -668,18 +862,18 @@
       select.appendChild(option);
     });
 
-    if (previous && previous !== 'active') {
+    if (previous && previous !== 'active' && previous !== 'live') {
       var exists = Array.prototype.some.call(select.options, function (option) {
         return option.value === previous;
       });
-      select.value = exists ? previous : 'active';
+      select.value = exists ? previous : 'live';
     } else {
-      select.value = 'active';
+      select.value = 'live';
     }
   }
 
   WMS.laporan.loadArchiveList = function () {
-    var select = byId('laporan-periode');
+    var select = byId('laporan-periode-select') || byId('laporan-periode');
 
     var entity = resolveSelectedEntity();
     setEntityOption(entity);
@@ -787,12 +981,21 @@
     return value;
   }
 
+  function formatDisplayValue(column, value) {
+    if (value === undefined || value === null || value === '') return '—';
+    if (column && column.type === 'currency') return formatRupiah(value);
+    if (column && column.type === 'number') {
+      var n = toNumber(value);
+      return Number.isFinite(n) ? String(n) : String(value);
+    }
+    return value;
+  }
+
   function renderTable(items) {
     var table = byId('laporan-preview-table');
     if (!table) return;
 
-    var jenis = JENIS_LAPORAN[state.jenisSaatIni] || { kolom: [] };
-    var columns = jenis.kolom || [];
+    var columns = visibleColumns(state.jenisSaatIni);
 
     if (!columns.length) {
       table.innerHTML = '<table><tbody><tr><td class="laporan-preview__table__empty">Jenis laporan belum dikenali.</td></tr></tbody></table>';
@@ -806,12 +1009,13 @@
     var body = '';
 
     if (!items || !items.length) {
-      body = '<tr><td colspan="' + columns.length + '" class="laporan-preview__table__empty">Tidak ada data untuk periode yang dipilih.</td></tr>';
+      var emptyMsg = state.selectedReport ? 'Tidak ada data untuk periode yang dipilih.' : 'Pilih menu laporan, isi filter, lalu klik Tampilkan Laporan.';
+      body = '<tr><td colspan="' + columns.length + '" class="laporan-preview__table__empty">' + escapeHtml(emptyMsg) + '</td></tr>';
     } else {
       body = items.map(function (item) {
         return '<tr>' + columns.map(function (column) {
-          var value = columnValue(item, column);
-          var display = value === undefined || value === null || value === '' ? '—' : value;
+          var raw = columnValue(item, column);
+          var display = formatDisplayValue(column, raw);
           return '<td>' + escapeHtml(display) + '</td>';
         }).join('') + '</tr>';
       }).join('');
@@ -827,7 +1031,8 @@
 
   function buildKpiCards(metrics) {
     return metrics.map(function (metric) {
-      return '<div class="kpi-card">'
+      var cls = 'kpi-card' + (metric.tone === 'highlight' ? ' kpi-card--highlight' : '');
+      return '<div class="' + cls + '">'
         + '<div class="kpi-value">' + escapeHtml(metric.value) + '</div>'
         + '<div class="kpi-label">' + escapeHtml(metric.label) + '</div>'
         + '</div>';
@@ -839,19 +1044,24 @@
     var jenis = jenisKey || state.jenisSaatIni;
     var metrics = [];
 
-    if (jenis === 'rekap-stok') {
+    if (jenis === 'rekap-stok' || jenis === 'persediaan') {
       var totalAktif = 0;
       var totalKarantina = 0;
+      var totalNilai = 0;
       list.forEach(function (item) {
         totalAktif += toNumber(item.Stok_Aktif);
         totalKarantina += toNumber(item.Stok_Karantina);
+        totalNilai += toNumber(item.Total_Nilai_Persediaan);
       });
       metrics = [
         { label: 'Total SKU', value: list.length },
         { label: 'Total Stok Aktif', value: totalAktif },
         { label: 'Total Stok Karantina', value: totalKarantina }
       ];
-    } else if (jenis === 'mutasi') {
+      if (jenis === 'persediaan' && canViewBaso()) {
+        metrics.unshift({ label: 'Total Nilai Persediaan (Rp)', value: formatRupiah(totalNilai), tone: 'highlight' });
+      }
+    } else if (jenis === 'mutasi' || jenis === 'kartu-stok') {
       var masuk = 0;
       var keluar = 0;
       list.forEach(function (item) {
@@ -863,7 +1073,7 @@
         { label: 'Qty Masuk', value: masuk },
         { label: 'Qty Keluar', value: keluar }
       ];
-    } else if (jenis === 'outbound') {
+    } else if (jenis === 'outbound' || jenis === 'barang-keluar') {
       var orders = {};
       var delivered = 0;
       var onTime = 0;
@@ -880,7 +1090,7 @@
         { label: 'Baris Terkirim', value: delivered },
         { label: 'Baris Tepat Waktu', value: onTime }
       ];
-    } else if (jenis === 'inbound') {
+    } else if (jenis === 'inbound' || jenis === 'penerimaan') {
       var pending = 0;
       var selesai = 0;
       list.forEach(function (item) {
@@ -896,7 +1106,7 @@
         { label: 'Selesai', value: selesai },
         { label: 'Belum Selesai', value: pending }
       ];
-    } else if (jenis === 'baso') {
+    } else if (jenis === 'baso' || jenis === 'so') {
       var selisih = 0;
       list.forEach(function (item) {
         if (toNumber(item.Selisih) !== 0) selisih++;
@@ -1061,13 +1271,23 @@
    * @param {Array<{field: string, header: string}>} columns Definisi kolom.
    * @return {string} Konten CSV berawalan BOM.
    */
+  function rawValueForExport(column, item) {
+    var raw = columnValue(item, column);
+    if (raw === undefined || raw === null || raw === '') return '';
+    if (column && (column.type === 'currency' || column.type === 'number')) {
+      var n = toNumber(raw);
+      return Number.isFinite(n) ? n : '';
+    }
+    return raw;
+  }
+
   function buildCsvContent(items, columns) {
     var cols = Array.isArray(columns) ? columns : [];
     var lines = [cols.map(function (column) { return csvEscape(column.header); }).join(',')];
 
     (Array.isArray(items) ? items : []).forEach(function (item) {
       lines.push(cols.map(function (column) {
-        return csvEscape(columnValue(item, column));
+        return csvEscape(rawValueForExport(column, item));
       }).join(','));
     });
 
@@ -1134,33 +1354,34 @@
     lines.push('*Rincian (' + Math.min(list.length, 15) + ' dari ' + list.length + ' baris)*');
 
     var detailLines = [];
-    if (key === 'rekap-stok') {
+    if (key === 'rekap-stok' || key === 'persediaan') {
       list.slice().sort(function (a, b) {
         return toNumber(a.Stok_Aktif) - toNumber(b.Stok_Aktif);
       }).slice(0, 15).forEach(function (item, idx) {
         detailLines.push((idx + 1) + '. ' + (item.Kode_SKU || '-') + ' | ' + (item.Nama_Barang || '-') + ' | Aktif: ' + toNumber(item.Stok_Aktif) + ' | Karantina: ' + toNumber(item.Stok_Karantina) + (item.Lokasi_Rak ? ' | Rak: ' + item.Lokasi_Rak : ''));
       });
-    } else if (key === 'mutasi') {
+    } else if (key === 'mutasi' || key === 'kartu-stok') {
       list.slice(0, 15).forEach(function (item, idx) {
         detailLines.push((idx + 1) + '. ' + (item.Tanggal || '-') + ' | ' + (item.Kode_SKU || '-') + ' | ' + (item.Jenis_Transaksi || '-') + ' | Masuk: ' + toNumber(item.Qty_Masuk) + ' | Keluar: ' + toNumber(item.Qty_Keluar) + ' | Saldo: ' + toNumber(item.Saldo_Akhir));
       });
-    } else if (key === 'outbound') {
+    } else if (key === 'outbound' || key === 'barang-keluar') {
       list.slice(0, 15).forEach(function (item, idx) {
         detailLines.push((idx + 1) + '. ' + (item.No_DO || '-') + ' | ' + (item.Tujuan_Customer || '-') + ' | ' + (item.Kode_SKU || '-') + ' | Qty: ' + toNumber(item.Qty) + ' | Kirim: ' + (item.Status_Kirim || '-') + ' | OTD: ' + (item.Status_OTD || '-'));
       });
-    } else if (key === 'inbound') {
+    } else if (key === 'inbound' || key === 'penerimaan') {
       list.slice(0, 15).forEach(function (item, idx) {
         detailLines.push((idx + 1) + '. ' + (item.ID_Inbound || '-') + ' | ' + (item.Tanggal || '-') + ' | ' + (item.Supplier || '-') + ' | ' + (item.Kode_SKU || '-') + ' | Qty: ' + toNumber(item.Qty_RCV || item.Qty_Terima) + ' | Status: ' + (item.Status_Inbound || '-'));
       });
-    } else if (key === 'baso') {
+    } else if (key === 'baso' || key === 'so') {
       var basoItems = list.filter(function (item) { return toNumber(item.Selisih) !== 0; });
       var source = basoItems.length ? basoItems : list;
       source.slice(0, 15).forEach(function (item, idx) {
         var sel = toNumber(item.Selisih);
         var sign = sel > 0 ? '+' : '';
-        detailLines.push((idx + 1) + '. ' + (item.Tanggal_SO || '-') + ' | ' + (item.Kode_SKU || '-') + ' | ' + (item.Nama_Barang || '-') + ' | Sistem: ' + toNumber(item.Stok_Sistem) + ' | Fisik: ' + toNumber(item.Stok_Fisik) + ' | Selisih: ' + sign + sel);
+        var tgl = item.Tanggal_SO || item.Tanggal_Mulai || '-';
+        detailLines.push((idx + 1) + '. ' + tgl + ' | ' + (item.Kode_SKU || item.ID_Sesi || '-') + ' | ' + (item.Nama_Barang || item.Status_Sesi || '-') + ' | Sistem: ' + toNumber(item.Stok_Sistem || item.Total_Item) + ' | Fisik: ' + toNumber(item.Stok_Fisik) + ' | Selisih: ' + sign + sel);
       });
-      if (!basoItems.length) detailLines.unshift('Tidak ada item berselisih. Contoh data:');
+      if (!basoItems.length && key === 'baso') detailLines.unshift('Tidak ada item berselisih. Contoh data:');
     } else {
       list.slice(0, 15).forEach(function (item, idx) {
         detailLines.push((idx + 1) + '. ' + JSON.stringify(item));
@@ -1195,9 +1416,11 @@
   function setPreviewActionsVisible(visible, itemCount) {
     var actions = byId('laporan-preview-actions');
     var csvButton = byId('laporan-unduh-csv');
+    var excelButton = byId('laporan-unduh-excel');
 
     if (actions) actions.hidden = !visible;
     if (csvButton) csvButton.disabled = !visible || !(itemCount > 0);
+    if (excelButton) excelButton.disabled = !visible || !(itemCount > 0);
     setWhatsAppReady(visible ? (itemCount || 0) : 0);
   }
 
@@ -1205,50 +1428,110 @@
     if (typeof global.print === 'function') global.print();
   };
 
+  function buildReportFileName(ext) {
+    var jenis = JENIS_LAPORAN[state.jenisSaatIni] || { nama: 'Laporan' };
+    var now = new Date(Date.now() + 8 * 60 * 60 * 1000);
+    var stamp = now.getUTCFullYear() + pad2(now.getUTCMonth() + 1) + pad2(now.getUTCDate());
+    var slug = String(jenis.nama || 'Laporan').toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    return 'LAPORAN-' + slug + '-' + (state.entityCode || 'ENTITAS') + '-' + stamp + '.' + (ext || 'csv');
+  }
+
+  function downloadBlob(content, fileName, mimeType) {
+    var blob = new global.Blob([content], { type: mimeType });
+    if (global.navigator && typeof global.navigator.msSaveOrOpenBlob === 'function') {
+      global.navigator.msSaveOrOpenBlob(blob, fileName);
+      return;
+    }
+    var url = global.URL.createObjectURL(blob);
+    var link = global.document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    link.rel = 'noopener';
+    global.document.body.appendChild(link);
+    link.click();
+    global.document.body.removeChild(link);
+    global.setTimeout(function () { try { global.URL.revokeObjectURL(url); } catch (error) {} }, 1000);
+  }
+
   WMS.laporan.unduhCsv = function () {
     var items = Array.isArray(state.data) ? state.data : [];
-    var jenis = JENIS_LAPORAN[state.jenisSaatIni] || { nama: 'Laporan', kolom: [] };
+    var cols = visibleColumns(state.jenisSaatIni);
 
     if (!items.length) {
       if (global.alert) global.alert('Tidak ada data laporan untuk diunduh.');
       return;
     }
 
-    var content = buildCsvContent(items, jenis.kolom);
-    var fileName = buildCsvFileName();
-
-    try {
-      var blob = new global.Blob([content], { type: 'text/csv;charset=utf-8;' });
-
-      if (global.navigator && typeof global.navigator.msSaveOrOpenBlob === 'function') {
-        global.navigator.msSaveOrOpenBlob(blob, fileName);
-        return;
-      }
-
-      var url = global.URL.createObjectURL(blob);
-      var link = global.document.createElement('a');
-      link.href = url;
-      link.download = fileName;
-      link.rel = 'noopener';
-      global.document.body.appendChild(link);
-      link.click();
-      global.document.body.removeChild(link);
-      global.setTimeout(function () {
-        try { global.URL.revokeObjectURL(url); } catch (error) {}
-      }, 1000);
-      log('Unduh CSV: ' + fileName + ' (' + items.length + ' baris).');
-    } catch (error) {
-      if (global.alert) global.alert('Gagal membuat file CSV: ' + (error && error.message ? error.message : error));
-    }
+    downloadBlob(buildCsvContent(items, cols), buildReportFileName('csv'), 'text/csv;charset=utf-8;');
+    log('Unduh CSV: ' + items.length + ' baris.');
   };
+
+  function buildExcelContent(items, columns) {
+    var cols = Array.isArray(columns) ? columns : [];
+    var head = cols.map(function (c) { return '<th>' + escapeHtml(c.header) + '</th>'; }).join('');
+    var body = (Array.isArray(items) ? items : []).map(function (item) {
+      return '<tr>' + cols.map(function (c) {
+        var raw = rawValueForExport(c, item);
+        if (c && (c.type === 'currency' || c.type === 'number')) {
+          var num = raw === '' ? '' : toNumber(raw);
+          return '<td style="mso-number-format:\'0\';" x:num="' + escapeHtml(String(num)) + '">' + escapeHtml(String(num)) + '</td>';
+        }
+        return '<td style="mso-number-format:\'@\';">' + escapeHtml(String(raw == null ? '' : raw)) + '</td>';
+      }).join('') + '</tr>';
+    }).join('');
+    return '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">' +
+      '<head><meta charset="UTF-8"><!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet><x:Name>Laporan</x:Name><x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]--></head>' +
+      '<body><table border="1"><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></body></html>';
+  }
+
+  WMS.laporan.unduhExcel = function () {
+    var items = Array.isArray(state.data) ? state.data : [];
+    var cols = visibleColumns(state.jenisSaatIni);
+
+    if (!items.length) {
+      if (global.alert) global.alert('Tidak ada data laporan untuk diunduh.');
+      return;
+    }
+
+    downloadBlob(buildExcelContent(items, cols), buildReportFileName('xls'), 'application/vnd.ms-excel;charset=utf-8;');
+    log('Unduh Excel: ' + items.length + ' baris.');
+  };
+
+  function getSelectedProduct() {
+    var el = byId('laporan-produk') || byId('laporan-filter-sku');
+    return el ? String(el.value || 'ALL').trim() : 'ALL';
+  }
+
+  function getSelectedDateRange() {
+    var dariEl = byId('laporan-tgl-dari');
+    var sampaiEl = byId('laporan-tgl-sampai');
+    return {
+      dari: dariEl ? String(dariEl.value || '').trim() : '',
+      sampai: sampaiEl ? String(sampaiEl.value || '').trim() : ''
+    };
+  }
+
+  function visibleColumns(jenis) {
+    var config = JENIS_LAPORAN[jenis] || { kolom: [] };
+    var cols = (config.kolom || []).slice();
+    if (jenis === 'persediaan' && !canAccessHppFinance()) {
+      cols = cols.filter(function (c) { return !c.financeOnly; });
+    }
+    return cols;
+  }
 
   function muatDataLive(periodeLabel) {
     var jenis = JENIS_LAPORAN[state.jenisSaatIni] || {};
     var route = jenis.route;
     var table = byId('laporan-preview-table');
+    var range = getSelectedDateRange();
+    var produk = getSelectedProduct();
 
     renderPreviewHeader(periodeLabel || '');
     setPreviewActionsVisible(false, 0);
+    state.reportLoaded = false;
+    state.summary = null;
+    state.canViewValue = false;
 
     if (table) {
       table.innerHTML = '<table><tbody><tr><td class="laporan-preview__table__empty">Sedang memuat data…</td></tr></tbody></table>';
@@ -1260,13 +1543,45 @@
       return Promise.resolve([]);
     }
 
-    var params = { entity: state.entityCode, warehouse: state.entityCode };
+    var useReportData = ['so', 'persediaan', 'penerimaan', 'barang-keluar', 'kartu-stok', 'baso', 'mutasi', 'rekap-stok', 'inbound', 'outbound'].indexOf(state.jenisSaatIni) !== -1;
+    var params = {
+      entity: state.entityCode,
+      entitas: state.entityCode,
+      warehouse: state.entityCode,
+      jenis: jenis.reportType || state.jenisSaatIni,
+      dari: range.dari,
+      sampai: range.sampai,
+      kodeSku: produk && produk !== 'ALL' ? produk : ''
+    };
 
-    if (state.jenisSaatIni === 'mutasi') {
-      var skuInput = byId('laporan-filter-sku');
-      if (skuInput && String(skuInput.value || '').trim()) {
-        params.kodeSku = String(skuInput.value).trim();
-      }
+    if (state.jenisSaatIni === 'kartu-stok' || state.jenisSaatIni === 'mutasi') {
+      route = 'KARTU_STOK';
+      params = { entity: state.entityCode, warehouse: state.entityCode, kodeSku: produk && produk !== 'ALL' ? produk : '', dari: range.dari, sampai: range.sampai, bulan: '' };
+      useReportData = false;
+    }
+    if (state.jenisSaatIni === 'baso') {
+      route = 'SO_DASHBOARD_SUMMARY';
+      params = { entity: state.entityCode, warehouse: state.entityCode, entitas: state.entityCode };
+      useReportData = false;
+    }
+    if (state.jenisSaatIni === 'so') {
+      route = 'REPORT_DATA';
+      useReportData = true;
+    }
+    if (state.jenisSaatIni === 'persediaan' || state.jenisSaatIni === 'rekap-stok') {
+      route = 'REPORT_DATA';
+      params.jenis = 'persediaan';
+      useReportData = true;
+    }
+    if (state.jenisSaatIni === 'penerimaan' || state.jenisSaatIni === 'inbound') {
+      route = 'REPORT_DATA';
+      params.jenis = 'penerimaan';
+      useReportData = true;
+    }
+    if (state.jenisSaatIni === 'barang-keluar' || state.jenisSaatIni === 'outbound') {
+      route = 'REPORT_DATA';
+      params.jenis = 'barang-keluar';
+      useReportData = true;
     }
 
     if (!WMS.api || typeof WMS.api.request !== 'function') {
@@ -1277,14 +1592,21 @@
 
     return requestApi(route, params)
       .then(function (res) {
-        // SO_DASHBOARD_SUMMARY mengembalikan sesi + Detail_JSON, bukan baris
-        // laporan siap pakai. BASO harus diurai per item agar sesi historis
-        // APPROVED/REJECTED ikut tampil.
-        var rawItems = state.jenisSaatIni === 'baso'
+        var rawItems = (state.jenisSaatIni === 'baso')
           ? buildBasoItems(res && res.items, state.entityCode)
           : extractItems(res);
-        var items = applyDateFilter(rawItems);
+        var items = rawItems;
+        // Server already filters date/SKU for REPORT_DATA/KARTU_STOK; keep client filter as fallback for old live routes.
+        if (state.jenisSaatIni === 'baso') {
+          items = applyDateFilter(rawItems);
+          if (produk && produk !== 'ALL') {
+            items = items.filter(function (it) { return String(it.Kode_SKU || '').toUpperCase() === String(produk).toUpperCase(); });
+          }
+        }
         state.data = items;
+        state.reportLoaded = true;
+        state.summary = res && res.summary ? res.summary : null;
+        state.canViewValue = !!(res && res.canViewValue) || canAccessHppFinance();
         renderTable(items);
         renderKpi(items);
         setPreviewActionsVisible(true, items.length);
@@ -1294,25 +1616,33 @@
       .catch(function (error) {
         log('Gagal memuat ' + route + ': ' + (error && error.message ? error.message : error));
         state.data = [];
+        state.reportLoaded = false;
         renderTable([]);
         renderKpi([]);
         setPreviewActionsVisible(false, 0);
+        toast((error && error.message) || 'Gagal memuat laporan.', 'danger');
         return [];
       });
   }
 
-  WMS.laporan.tampilkanPratinjau = function () {
-    var select = byId('laporan-periode');
-    var selectedValue = select ? String(select.value || 'active') : 'active';
-    var selectedOption = select && select.options[select.selectedIndex]
-      ? select.options[select.selectedIndex]
-      : null;
+  WMS.laporan.tampilkanLaporan = function () {
+    var select = byId('laporan-periode-select') || byId('laporan-periode');
+    var selectedValue = select ? String(select.value || 'live') : 'live';
+    var selectedOption = select && select.options && select.selectedIndex >= 0 ? select.options[select.selectedIndex] : null;
 
     var entity = resolveSelectedEntity();
     setEntityOption(entity);
+    syncEntitySwitch();
+    state.canViewValue = canAccessHppFinance();
     setPreviewLoading(true);
 
-    if (isArchiveValue(selectedValue)) {
+    if (state.selectedReport) state.jenisSaatIni = state.selectedReport;
+
+    var isArchive = isArchiveValue(selectedValue) || (selectedValue && selectedValue.indexOf('archive:') === 0);
+    var range = getSelectedDateRange();
+    var produk = getSelectedProduct();
+
+    if (isArchive) {
       state.isArchiveMode = true;
       state.archiveId = selectedOption ? String(selectedOption.getAttribute('data-archive-id') || '') : '';
       state.archiveSpreadsheetId = selectedOption ? String(selectedOption.getAttribute('data-spreadsheet-id') || '') : '';
@@ -1326,14 +1656,14 @@
         : '';
 
       showBanner('<div style="background:#fff3e0;color:#9a3412;padding:10px 14px;border-radius:8px;margin-bottom:16px;font-weight:700;">'
-        + 'Mode Arsip Read-Only — ' + escapeHtml(label) + '. Data live tidak diubah.' + link
+        + 'Mode Arsip Read-Only - ' + escapeHtml(label) + '. Data live tidak diubah.' + link
         + '</div>');
 
       renderPreviewHeader(label);
 
       var table = byId('laporan-preview-table');
       if (table) {
-        table.innerHTML = '<table><tbody><tr><td class="laporan-preview__table__empty">Sedang memuat data arsip…</td></tr></tbody></table>';
+        table.innerHTML = '<table><tbody><tr><td class="laporan-preview__table__empty">Sedang memuat data arsip...</td></tr></tbody></table>';
       }
       renderKpi([]);
       setPreviewActionsVisible(false, 0);
@@ -1341,24 +1671,20 @@
       var periode = selectedOption ? String(selectedOption.getAttribute('data-periode') || '') : '';
       if (!periode) periode = selectedValue.slice('archive:'.length);
 
-      var dariInput = byId('laporan-tgl-dari');
-      var sampaiInput = byId('laporan-tgl-sampai');
-      var skuInput = byId('laporan-filter-sku');
-
       return finishPreviewLoading(requestApi('ARCHIVE_PREVIEW', {
         periode: periode,
         entity: entity,
         jenis: state.jenisSaatIni,
-        dari: dariInput ? String(dariInput.value || '') : '',
-        sampai: sampaiInput ? String(sampaiInput.value || '') : '',
-        kodeSku: skuInput ? String(skuInput.value || '').trim() : ''
+        dari: range.dari,
+        sampai: range.sampai,
+        kodeSku: produk && produk !== 'ALL' ? produk : (byId('laporan-filter-sku') ? String(byId('laporan-filter-sku').value || '').trim() : '')
       })
         .then(function (res) {
           var payload = res || {};
-
           if (payload.unsupportedArchiveType) {
             state.data = [];
-            renderTable([]);
+            state.reportLoaded = true;
+            renderTable([], state.jenisSaatIni);
             renderKpi([]);
             setPreviewActionsVisible(false, 0);
             if (table) {
@@ -1368,10 +1694,12 @@
             }
             return [];
           }
-
           var items = extractItems(payload);
           state.data = items;
-          renderTable(items);
+          state.reportLoaded = true;
+          state.summary = payload.summary || null;
+          state.canViewValue = !!payload.canViewValue || canAccessHppFinance();
+          renderTable(items, state.jenisSaatIni);
           renderKpi(items);
           setPreviewActionsVisible(true, items.length);
           log('Muat ARCHIVE_PREVIEW ' + periode + ' berhasil: ' + items.length + ' baris.');
@@ -1380,7 +1708,8 @@
         .catch(function (error) {
           log('Gagal memuat arsip: ' + (error && error.message ? error.message : error));
           state.data = [];
-          renderTable([]);
+          state.reportLoaded = false;
+          renderTable([], state.jenisSaatIni);
           renderKpi([]);
           setPreviewActionsVisible(false, 0);
           if (table) {
@@ -1388,6 +1717,7 @@
               + escapeHtml(error && error.message ? error.message : 'Gagal memuat data arsip.')
               + '</td></tr></tbody></table>';
           }
+          toast((error && error.message) || 'Gagal memuat data arsip.', 'danger');
           return [];
         }));
     }
@@ -1397,15 +1727,20 @@
     state.archiveSpreadsheetId = '';
     showBanner('');
 
-    var activeLabel = '';
     var activePeriod = state.activePeriod || getActivePeriodFromClient();
-
-    if (selectedOption && selectedValue === 'active') {
-      activeLabel = 'Periode Aktif — ' + activePeriod.label;
+    var activeLabel = 'Periode Aktif - ' + (activePeriod.label || '');
+    if (range.dari || range.sampai) {
+      activeLabel += ' | Filter: ' + (range.dari || '...') + ' s/d ' + (range.sampai || '...');
+    }
+    if (produk && produk !== 'ALL') {
+      activeLabel += ' | SKU: ' + produk;
     }
 
-    return finishPreviewLoading(muatDataLive(activeLabel || activePeriod.label || ''));
+    return finishPreviewLoading(muatDataLive(activeLabel));
   };
+
+  // Alias kompatibilitas lama
+  WMS.laporan.tampilkanPratinjau = WMS.laporan.tampilkanLaporan;
 
   /* ========================================================================
    * TTD (tanda tangan)
@@ -1739,6 +2074,187 @@
     WMS.laporan.tampilkanPratinjau();
   };
 
+  function formatRupiah(value) {
+    var amount = toNumber(value);
+    return 'Rp ' + Math.round(amount).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  }
+
+  function canAccessHppFinance() {
+    return !!(WMS.auth && typeof WMS.auth.canAccessHppFinance === 'function' && WMS.auth.canAccessHppFinance());
+  }
+
+  function syncHppButtonVisibility() {
+    var btn = byId('laporan-hpp-open-btn');
+    if (!btn) return;
+    var allowed = canAccessHppFinance();
+    btn.style.display = allowed ? '' : 'none';
+    btn.disabled = !allowed;
+  }
+
+  function setHppStatus(message, isError) {
+    var el = byId('laporan-hpp-status');
+    if (!el) return;
+    el.textContent = message || '';
+    el.style.color = isError ? '#b91c1c' : '';
+  }
+
+  function renderHppRows(items) {
+    var tbody = byId('laporan-hpp-tbody');
+    if (!tbody) return;
+
+    if (!items || !items.length) {
+      tbody.innerHTML = '<tr><td colspan="8" class="muted" style="text-align:center;padding:16px;">Belum ada data HPP untuk entitas ini.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = items.map(function (item) {
+      var sku = escapeHtml(item.Kode_SKU || item.kodeSku || '');
+      var nama = escapeHtml(item.Nama_Barang || item.namaBarang || '-');
+      var qtyAktif = toNumber(item.Qty_Layer_Aktif != null ? item.Qty_Layer_Aktif : item.qtyLayerAktif);
+      var qtyKarantina = toNumber(item.Qty_Layer_Karantina != null ? item.Qty_Layer_Karantina : item.qtyLayerKarantina);
+      var qtyTotal = qtyAktif + qtyKarantina;
+      var hargaAktif = toNumber(item.Harga_HPP_Aktif != null ? item.Harga_HPP_Aktif : item.hargaHppAktif);
+      var override = toNumber(item.Harga_HPP_Override != null ? item.Harga_HPP_Override : item.hargaHppOverride);
+      var nilai = toNumber(item.Nilai_Persediaan != null ? item.Nilai_Persediaan : item.nilaiPersediaan);
+      var status = escapeHtml(item.Status || item.status || '-');
+      var inputValue = override > 0 ? String(Math.round(override)) : (hargaAktif > 0 ? String(Math.round(hargaAktif)) : '');
+
+      return '<tr data-sku="' + sku + '">' +
+        '<td>' + sku + '</td>' +
+        '<td>' + nama + '</td>' +
+        '<td class="num">' + escapeHtml(String(qtyTotal)) + '</td>' +
+        '<td class="num">' + escapeHtml(formatRupiah(hargaAktif)) + '</td>' +
+        '<td class="num"><input class="input" type="number" min="0" step="1" data-hpp-input="' + sku + '" value="' + escapeHtml(inputValue) + '" style="width:140px;max-width:100%;"></td>' +
+        '<td class="num">' + escapeHtml(formatRupiah(nilai)) + '</td>' +
+        '<td>' + status + '</td>' +
+        '<td><button type="button" class="btn btn--ghost btn--sm" data-hpp-save="' + sku + '">Simpan HPP</button></td>' +
+      '</tr>';
+    }).join('');
+  }
+
+  WMS.laporan.muatMasterHpp = async function () {
+    if (!canAccessHppFinance()) {
+      setHppStatus('Akses HPP tidak tersedia untuk role ini.', true);
+      return;
+    }
+
+    var entity = resolveSelectedEntity();
+    setHppStatus('Memuat Master HPP ' + entity + '...', false);
+
+    try {
+      var result = await requestApi('HPP_LIST', { entitas: entity });
+      var items = Array.isArray(result && result.items) ? result.items : (Array.isArray(result) ? result : []);
+      renderHppRows(items);
+      var subtitle = byId('laporan-hpp-subtitle');
+      if (subtitle) subtitle.textContent = 'Kelola HPP FIFO aktif dan saldo awal untuk entitas ' + entity + '.';
+      setHppStatus('Data HPP dimuat (' + items.length + ' SKU).', false);
+      return items;
+    } catch (error) {
+      renderHppRows([]);
+      setHppStatus((error && error.message) || 'Gagal memuat Master HPP.', true);
+      throw error;
+    }
+  };
+
+  WMS.laporan.bukaHppModal = function () {
+    if (!canAccessHppFinance()) {
+      toast('Hanya SUPERVISOR/SPV/HOD/FINANCE yang dapat mengakses Master HPP.', 'warning');
+      return;
+    }
+    var modal = byId('laporan-hpp-modal');
+    if (modal) {
+      modal.classList.add('is-open');
+      modal.setAttribute('aria-hidden', 'false');
+    }
+    WMS.laporan.muatMasterHpp().catch(function () {});
+  };
+
+  WMS.laporan.tutupHppModal = function () {
+    var modal = byId('laporan-hpp-modal');
+    if (modal) {
+      modal.classList.remove('is-open');
+      modal.setAttribute('aria-hidden', 'true');
+    }
+  };
+
+  async function simpanHppSku(kodeSku) {
+    var input = byId('laporan-hpp-tbody') ? byId('laporan-hpp-tbody').querySelector('[data-hpp-input="' + CSS.escape(String(kodeSku)) + '"]') : null;
+    // CSS.escape may not exist in old env; fallback
+    if (!input && byId('laporan-hpp-tbody')) {
+      var inputs = byId('laporan-hpp-tbody').querySelectorAll('[data-hpp-input]');
+      Array.prototype.forEach.call(inputs, function (el) {
+        if (String(el.getAttribute('data-hpp-input') || '') === String(kodeSku)) input = el;
+      });
+    }
+    var harga = input ? toNumber(input.value) : NaN;
+    if (!(harga >= 0) || !String(kodeSku || '').trim()) {
+      toast('Harga HPP tidak valid.', 'warning');
+      return;
+    }
+    setHppStatus('Menyimpan HPP ' + kodeSku + '...', false);
+    await requestApi('HPP_UPSERT', {
+      entitas: resolveSelectedEntity(),
+      kodeSku: kodeSku,
+      hargaHpp: harga,
+      hargaHppOverride: harga,
+      pakaiOverride: true,
+      updateOpeningLayer: true
+    });
+    toast('HPP ' + kodeSku + ' berhasil disimpan.', 'success');
+    await WMS.laporan.muatMasterHpp();
+  }
+
+  function bindHppModal() {
+    var closeButtons = queryAll('[data-hpp-close]');
+    Array.prototype.forEach.call(closeButtons, function (button) {
+      if (button.getAttribute('data-bound') === '1') return;
+      button.setAttribute('data-bound', '1');
+      button.addEventListener('click', function () { WMS.laporan.tutupHppModal(); });
+    });
+
+    var refreshBtn = byId('laporan-hpp-refresh-btn');
+    if (refreshBtn && refreshBtn.getAttribute('data-bound') !== '1') {
+      refreshBtn.setAttribute('data-bound', '1');
+      refreshBtn.addEventListener('click', function () { WMS.laporan.muatMasterHpp().catch(function () {}); });
+    }
+
+    var initBtn = byId('laporan-hpp-init-btn');
+    if (initBtn && initBtn.getAttribute('data-bound') !== '1') {
+      initBtn.setAttribute('data-bound', '1');
+      initBtn.addEventListener('click', async function () {
+        if (!canAccessHppFinance()) return;
+        if (!global.confirm('Tarik saldo awal dari Stok_Gudang untuk entitas ' + resolveSelectedEntity() + '? Layer OPENING yang sudah ada tidak akan digandakan.')) return;
+        initBtn.disabled = true;
+        setHppStatus('Membuat saldo awal HPP...', false);
+        try {
+          var result = await requestApi('HPP_INIT_OPENING', { entitas: resolveSelectedEntity() });
+          toast('Saldo awal HPP diproses. Dibuat: ' + toNumber(result && result.created) + ', dilewati: ' + toNumber(result && result.skipped) + '.', 'success');
+          await WMS.laporan.muatMasterHpp();
+        } catch (error) {
+          setHppStatus((error && error.message) || 'Gagal membuat saldo awal HPP.', true);
+          toast((error && error.message) || 'Gagal membuat saldo awal HPP.', 'error');
+        } finally {
+          initBtn.disabled = false;
+        }
+      });
+    }
+
+    var tbody = byId('laporan-hpp-tbody');
+    if (tbody && tbody.getAttribute('data-bound') !== '1') {
+      tbody.setAttribute('data-bound', '1');
+      tbody.addEventListener('click', function (event) {
+        var btn = event.target && event.target.closest ? event.target.closest('[data-hpp-save]') : null;
+        if (!btn) return;
+        var sku = btn.getAttribute('data-hpp-save');
+        btn.disabled = true;
+        simpanHppSku(sku).catch(function (error) {
+          setHppStatus((error && error.message) || 'Gagal menyimpan HPP.', true);
+          toast((error && error.message) || 'Gagal menyimpan HPP.', 'error');
+        }).finally(function () { btn.disabled = false; });
+      });
+    }
+  }
+
   function bindModalClose() {
     var buttons = queryAll('[data-ttd-close]');
     Array.prototype.forEach.call(buttons, function (button) {
@@ -1755,6 +2271,15 @@
       button.setAttribute('data-bound', '1');
       button.addEventListener('click', function () {
         WMS.laporan.tutupModalWhatsApp();
+      });
+    });
+
+    var hppButtons = queryAll('[data-hpp-close]');
+    Array.prototype.forEach.call(hppButtons, function (button) {
+      if (button.getAttribute('data-bound') === '1') return;
+      button.setAttribute('data-bound', '1');
+      button.addEventListener('click', function () {
+        WMS.laporan.tutupHppModal();
       });
     });
   }
@@ -1851,10 +2376,21 @@
     }
 
     syncBasoTabVisibility();
+    syncHppButtonVisibility();
     applyTTDDefaults();
     renderTTD();
     bindModalClose();
     bindWhatsAppUi();
+    bindHppModal();
+    bindReportMenu();
+    syncEntitySwitch();
+
+    // Fase 3: selalu mulai dari menu kartu (data baru dimuat saat klik Tampilkan Laporan)
+    showReportMenu();
+    if (state.jenisSaatIni && JENIS_LAPORAN[state.jenisSaatIni]) {
+      // keep last selected type for when user opens a card later, but do not auto-load
+    }
+
     log('init selesai untuk entitas ' + entity + '.');
 
     return WMS.laporan.loadArchiveList().then(function () {
@@ -1885,6 +2421,7 @@
 
   WMS.laporan.buildBasoItems = buildBasoItems;
   WMS.laporan.buildCsvContent = buildCsvContent;
+  WMS.laporan.buildExcelContent = buildExcelContent;
   WMS.laporan.parseDetailJson = parseDetailJson;
   WMS.laporan.buildWhatsAppText = buildWhatsAppText;
   WMS.laporan.normalizeWhatsAppPhone = normalizeWhatsAppPhone;
@@ -1892,6 +2429,7 @@
     jenisLaporan: JENIS_LAPORAN,
     buildBasoItems: buildBasoItems,
     buildCsvContent: buildCsvContent,
+    buildExcelContent: buildExcelContent,
     parseDetailJson: parseDetailJson,
     buildWhatsAppText: buildWhatsAppText,
     normalizeWhatsAppPhone: normalizeWhatsAppPhone,

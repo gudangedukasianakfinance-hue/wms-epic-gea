@@ -24,9 +24,29 @@ const AUTH_CONFIG = {
     STAFF: 1,
     SUPERVISOR: 2,
     SPV: 2,
-    HOD: 2
+    HOD: 2,
+    // FINANCE memiliki akses baca valuasi HPP/laporan, tetapi bukan rank
+    // supervisor operasional. Router juga menolak FINANCE pada route mutasi
+    // yang tidak secara eksplisit memasang allowFinance/allowedRoles.
+    FINANCE: 1
   }
 };
+
+/**
+ * Role yang boleh melihat HPP dan valuasi persediaan.
+ *
+ * @param {Object|string|null} session Sesi pengguna atau role langsung.
+ * @return {boolean} True untuk SUPERVISOR, SPV, HOD, dan FINANCE.
+ */
+function canAccessHppFinance(session) {
+  const role = normalizeText_(
+    typeof session === 'string'
+      ? session
+      : (session && (session.role || (session.user && session.user.role)))
+  ).toUpperCase();
+
+  return role === 'SUPERVISOR' || role === 'SPV' || role === 'HOD' || role === 'FINANCE';
+}
 
 /**
  * Login pengguna.
@@ -412,5 +432,6 @@ function updateLastLogin_(userSheet, rowNumber, when) {
 const AuthService = {
   login: login,
   validateSession: validateSession,
-  logout: logout
+  logout: logout,
+  canAccessHppFinance: canAccessHppFinance
 };

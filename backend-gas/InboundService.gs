@@ -789,6 +789,24 @@ function executePutaway(ctx) {
   }
   updateRecordFields_(inboundRecords, inboundRow.rowNumber, inboundUpdate);
 
+  // Layer FIFO dibuat SETELAH stok/kartu tertulis. Tab HPP_Layer baru hanya
+  // dibuat oleh HppService, sehingga skema Inbound_Log/Kartu_Stok tidak berubah.
+  try {
+    writeInboundHppLayers_(warehouse, [{
+      idInbound: idInbound,
+      kodeSku: kodeSku,
+      qtyAktif: qtyBaru,
+      qtyKarantina: qtyKarantinaFinal,
+      tanggal: tanggalSumber,
+      referensiPo: inboundRow.record.No_PO_SJ
+    }], getOptionalParam_(ctx, 'hargaHpp') || getOptionalParam_(ctx, 'hargaSatuan'), normalizeText_(
+      ctx && ctx.session && (ctx.session.namaLengkap || ctx.session.nama || ctx.session.email || ctx.session.username)
+    ) || 'Sistem HPP');
+  } catch (hppError) {
+    console.warn('[INBOUND][HPP] Gagal membuat layer ' + idInbound + ': ' +
+      (hppError && hppError.message ? hppError.message : String(hppError)));
+  }
+
   return {
     warehouse: warehouse,
     idInbound: idInbound,
@@ -1408,6 +1426,54 @@ function syncCompletedPutawayFromSheet(dbId, userEmail, options) {
     writeInboundRowsByNumber_(stokRecords, changedStockRows, changedStockValues);
     writeInboundRowsByNumber_(inboundRecords, changedInboundRows, changedInboundValues);
 
+    // Backfill/refresh layer FIFO untuk seluruh inbound final. Layer_Key
+    // idempoten sehingga sync berulang tidak menambah qty. Baris yang sudah
+    // ditandai DUPLICATE_INBOUND dikecualikan karena tidak menambah stok.
+    try {
+      const inboundRecordByRowNumber = {};
+      inboundRecords.rows.forEach(function (entry) {
+        inboundRecordByRowNumber[entry.rowNumber] = entry.record;
+      });
+
+      const hppPlans = [];
+
+      inboundValues.forEach(function (row, index) {
+        if (SYNC_ACTIVE_STATUSES.indexOf(normalizeText_(row[9]).toUpperCase()) === -1) return;
+
+        const idInbound = normalizeText_(row[0]);
+        const sku = normalizeText_(row[4]);
+        if (!idInbound || !sku) return;
+
+        const refSkuKey = idInbound.toUpperCase() + '|' + sku.toUpperCase();
+        if (duplicateInboundByRefSku[refSkuKey] === true) return;
+
+        const sourceRecord = inboundRecordByRowNumber[index + 2] || {
+          Qty_RCV: row[6],
+          Qty_QC_Pass: row[7],
+          Qty_Karantina: row[8]
+        };
+        const outcome = resolveInboundPutawayOutcome_(sourceRecord, putawayOptions || {});
+        const idKey = idInbound.toUpperCase();
+        const qtyKarantina = Object.prototype.hasOwnProperty.call(quarantineOverrideByRef, idKey)
+          ? quarantineOverrideByRef[idKey]
+          : Math.max(0, toNumber_(sourceRecord.Qty_Karantina));
+
+        hppPlans.push({
+          idInbound: idInbound,
+          kodeSku: sku,
+          qtyAktif: outcome.qtyQcPass,
+          qtyKarantina: qtyKarantina,
+          tanggal: row[1],
+          referensiPo: row[2]
+        });
+      });
+
+      writeInboundHppLayers_(warehouse, hppPlans, putawayOptions && putawayOptions.hargaHpp, pic);
+    } catch (hppError) {
+      console.warn('[INBOUND][HPP][SYNC] Gagal menyinkronkan layer: ' +
+        (hppError && hppError.message ? hppError.message : String(hppError)));
+    }
+
     return {
       status: 'success',
       syncedCount: processedIds.length,
@@ -1417,6 +1483,82 @@ function syncCompletedPutawayFromSheet(dbId, userEmail, options) {
     try { SpreadsheetApp.flush(); } catch (e) {}
     try { if (lock.hasLock()) lock.releaseLock(); } catch (e) {}
   }
+}
+
+/**
+ * Membuat layer FIFO inbound secara idempoten untuk satu atau beberapa baris.
+ *
+ * Aman dipanggil ketika HppService belum dimuat (unit test lama): integrasi
+ * dilewati tanpa mengubah perilaku stok. Layer AKTIF dan KARANTINA memakai
+ * Layer_Key ENTITAS|INBOUND|ID_Inbound|Kode_SKU|Status sehingga putaway ulang
+ * atau retry sync tidak menggandakan qty.
+ *
+ * @param {string} warehouse Kode EPIC/GEA.
+ * @param {Array<Object>} rows Baris { idInbound, kodeSku, qtyAktif, qtyKarantina, tanggal, referensiPo }.
+ * @param {*} hargaInput Harga eksplisit opsional.
+ * @param {string} pic Nama pelaku.
+ * @return {{created: number, skipped: number}} Ringkasan.
+ */
+function writeInboundHppLayers_(warehouse, rows, hargaInput, pic) {
+  const result = { created: 0, skipped: 0 };
+  const entitas = normalizeText_(warehouse).toUpperCase();
+
+  if (typeof HppService === 'undefined' || !HppService || typeof HppService.createLayer !== 'function') {
+    return result;
+  }
+
+  if (OPERATIONAL_WAREHOUSE_CODES.indexOf(entitas) === -1) return result;
+
+  if (typeof resolveInboundUnitCost_ !== 'function') return result;
+
+  const actor = normalizeText_(pic) || 'Sistem HPP';
+  const skuSet = {};
+
+  (rows || []).forEach(function (item) {
+    const sku = normalizeText_(item.kodeSku).toUpperCase();
+    const idInbound = normalizeText_(item.idInbound);
+
+    if (!sku || !idInbound) return;
+
+    const hargaHpp = resolveInboundUnitCost_({
+      entitas: entitas,
+      kodeSku: sku,
+      referensiPo: item.referensiPo,
+      hargaInput: hargaInput
+    });
+    const tanggalMasuk = normalizeText_(item.tanggal) || currentTimestamp_();
+    const entries = [
+      { status: 'AKTIF', qty: Math.max(0, toNumber_(item.qtyAktif)) },
+      { status: 'KARANTINA', qty: Math.max(0, toNumber_(item.qtyKarantina)) }
+    ];
+
+    entries.forEach(function (entry) {
+      if (!(entry.qty > 0)) return;
+
+      const layer = HppService.createLayer({
+        entitas: entitas,
+        layerKey: entitas + '|INBOUND|' + idInbound + '|' + sku + '|' + entry.status,
+        kodeSku: sku,
+        tanggalMasuk: tanggalMasuk,
+        referensiId: idInbound,
+        jenisSumber: 'INBOUND',
+        statusStok: entry.status,
+        qtyMasuk: entry.qty,
+        hargaHpp: hargaHpp
+      });
+
+      if (layer && layer.created) result.created++;
+      else if (layer && layer.existed) result.skipped++;
+    });
+
+    skuSet[sku] = true;
+  });
+
+  Object.keys(skuSet).forEach(function (sku) {
+    HppService.refresh(entitas, sku, actor);
+  });
+
+  return result;
 }
 
 /** Batch write blok baris kontigu untuk sinkronisasi inbound. */

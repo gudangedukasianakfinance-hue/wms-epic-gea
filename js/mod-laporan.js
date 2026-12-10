@@ -16,187 +16,48 @@
 
   function reportMarkup() {
     return '' +
-      '<!-- Control Panel -->' +
-      '<section class="laporan-ctrl" id="laporan-ctrl">' +
-      '  <div class="laporan-ctrl__section">' +
-      '    <h3 class="laporan-ctrl__title">Entitas Gudang</h3>' +
-      '    <div class="laporan-ctrl__group">' +
-      '      <div class="laporan-filter__row">' +
-      '        <label class="laporan-filter__field" for="laporan-entitas">' +
-      '          <span class="laporan-filter__label">Entitas</span>' +
-      '          <select class="laporan-filter__input" id="laporan-entitas" onchange="WMS.laporan.loadEntityData()">' +
-      '            <option value="EPIC">CV EPIC</option>' +
-      '            <option value="GEA">PT GEA</option>' +
-      '            <option value="" selected>Auto (dari sesi)</option>' +
-      '          </select>' +
-      '        </label>' +
-      '      </div>' +
-      '      <input type="hidden" id="laporan-entity-code" value="">' +
-      '    </div>' +
+      '<section class="laporan-menu" id="laporan-menu">' +
+      '  <div class="laporan-entity-banner" id="laporan-entity-banner">' +
+      '    <div><span class="laporan-entity-banner__eyebrow">Pemisahan Entitas</span><h2 class="laporan-entity-banner__title" id="laporan-entity-title">ENTITAS AKTIF: CV EPIC</h2><p class="laporan-entity-banner__sub">Data laporan dimuat terpisah per entitas. Tidak ada pencampuran data EPIC dan GEA.</p></div>' +
+      '    <div class="laporan-entity-switch" id="laporan-entity-switch" hidden><button type="button" class="laporan-entity-switch__btn" data-entity-switch="EPIC">CV EPIC</button><button type="button" class="laporan-entity-switch__btn" data-entity-switch="GEA">PT GEA</button></div>' +
       '  </div>' +
-      '' +
-      '  <div class="laporan-ctrl__section">' +
-      '    <h3 class="laporan-ctrl__title">Periode Database</h3>' +
-      '    <div class="laporan-filter__row">' +
-      '      <label class="laporan-filter__field" for="laporan-periode">' +
-      '        <span class="laporan-filter__label">Pilih Periode</span>' +
-      '        <select class="laporan-filter__input" id="laporan-periode" onchange="WMS.laporan.tampilkanPratinjau()">' +
-      '          <option value="active">Bulan Berjalan (Aktif)</option>' +
-      '        </select>' +
-      '      </label>' +
-      '    </div>' +
-      '    <small id="laporan-periode-status" style="font-size: 10px; color: var(--text-faint);">Memuat daftar arsip dari backend...</small>' +
-      '  </div>' +
-      '' +
-      '  <div class="laporan-ctrl__section">' +
-      '    <h3 class="laporan-ctrl__title">Jenis Laporan</h3>' +
-      '    <div class="laporan-tabs" id="laporan-tabs">' +
-      '      <button type="button" class="laporan-tab is-active" data-type="rekap-stok" onclick="WMS.laporan.switchType(this)">Rekapitulasi Stok Akhir</button>' +
-      '      <button type="button" class="laporan-tab" data-type="mutasi" onclick="WMS.laporan.switchType(this)">Mutasi Barang (Kartu Stok)</button>' +
-      '      <button type="button" class="laporan-tab" data-type="outbound" onclick="WMS.laporan.switchType(this)">Outbound & Kinerja OTD</button>' +
-      '      <button type="button" class="laporan-tab" data-type="inbound" onclick="WMS.laporan.switchType(this)">Penerimaan Barang Masuk (Inbound)</button>' +
-      '      <button type="button" class="laporan-tab" data-type="baso" data-requires-role="SUPERVISOR" hidden onclick="WMS.laporan.switchType(this)">BASO (Selisih Stock Opname)</button>' +
-      '    </div>' +
-      '  </div>' +
-      '' +
-      '  <div class="laporan-ctrl__section">' +
-      '    <h3 class="laporan-ctrl__title">Rentang Tanggal</h3>' +
-      '    <div class="laporan-filter__row laporan-filter__row--range">' +
-      '      <label class="laporan-filter__field" for="laporan-tgl-dari">' +
-      '        <span class="laporan-filter__label">Dari</span>' +
-      '        <input class="laporan-filter__input" type="date" id="laporan-tgl-dari" value="">' +
-      '      </label>' +
-      '      <label class="laporan-filter__field" for="laporan-tgl-sampai">' +
-      '        <span class="laporan-filter__label">Sampai</span>' +
-      '        <input class="laporan-filter__input" type="date" id="laporan-tgl-sampai" value="">' +
-      '      </label>' +
-      '    </div>' +
-      '    <div class="laporan-filter__actions">' +
-      '      <button type="button" class="laporan-filter__btn laporan-filter__btn--primary" id="laporan-preview-btn" aria-busy="false" onclick="WMS.laporan.tampilkanPratinjau()">' +
-      '        <span class="spinner" id="laporan-preview-spinner" aria-hidden="true" hidden></span>' +
-      '        Tampilkan Pratinjau' +
-      '      </button>' +
-      '      <button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" id="laporan-wa-btn" data-slot="whatsapp" aria-disabled="true" title="Tampilkan pratinjau data terlebih dahulu" disabled>' +
-      '        Kirim via WhatsApp' +
-      '      </button>' +
-      '    </div>' +
-      '  </div>' +
-      '' +
-      '  <div class="laporan-ctrl__section no-print" style="border-top: 1px solid var(--border); padding-top: 20px; margin-top: 20px;">' +
-      '    <button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" style="margin-right: 8px;" onclick="WMS.laporan.cetak()">' +
-      '      Cetak / Simpan PDF' +
-      '    </button>' +
-      '    <button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" onclick="WMS.laporan.bukaPengaturanTTD()">' +
-      '      <span style="font-size: 11px;">Pengaturan TTD</span>' +
-      '    </button>' +
+      '  <div class="laporan-menu__head"><div><span class="laporan-menu__eyebrow">Langkah 1</span><h2 class="laporan-menu__title">Pilih Menu Laporan</h2><p class="laporan-menu__sub">Pilih jenis laporan, lalu tentukan filter tanggal dan produk sebelum data dimuat.</p></div></div>' +
+      '  <div class="laporan-menu__grid" id="laporan-menu-grid">' +
+      '    <button type="button" class="laporan-menu-card" data-report-menu="so" data-requires-role="HPP"><span class="laporan-menu-card__badge">Supervisor / Finance</span><span class="laporan-menu-card__icon" aria-hidden="true">SO</span><span class="laporan-menu-card__title">Laporan SO</span><span class="laporan-menu-card__desc">Berita Acara &amp; Hasil Stock Opname</span></button>' +
+      '    <button type="button" class="laporan-menu-card" data-report-menu="kartu-stok"><span class="laporan-menu-card__icon" aria-hidden="true">KS</span><span class="laporan-menu-card__title">Laporan Kartu Stok</span><span class="laporan-menu-card__desc">Riwayat Mutasi Masuk, Keluar &amp; Saldo Berjalan</span></button>' +
+      '    <button type="button" class="laporan-menu-card" data-report-menu="persediaan"><span class="laporan-menu-card__icon" aria-hidden="true">RP</span><span class="laporan-menu-card__title">Laporan Rincian Persediaan</span><span class="laporan-menu-card__desc">Posisi Stok &amp; Valuasi Nilai Persediaan Finance</span></button>' +
+      '    <button type="button" class="laporan-menu-card" data-report-menu="penerimaan"><span class="laporan-menu-card__icon" aria-hidden="true">IN</span><span class="laporan-menu-card__title">Laporan Penerimaan Barang</span><span class="laporan-menu-card__desc">Rekap Inbound, QC Pass &amp; Karantina</span></button>' +
+      '    <button type="button" class="laporan-menu-card" data-report-menu="barang-keluar"><span class="laporan-menu-card__icon" aria-hidden="true">OUT</span><span class="laporan-menu-card__title">Laporan Barang Keluar</span><span class="laporan-menu-card__desc">Rekap Outbound Pengiriman Outlet &amp; OTD</span></button>' +
       '  </div>' +
       '</section>' +
-      '' +
-      '<!-- Preview Area -->' +
+      '<section class="laporan-ctrl" id="laporan-filter" hidden>' +
+      '  <div class="laporan-ctrl__section laporan-filter__topbar"><div><span class="laporan-menu__eyebrow">Langkah 2</span><h3 class="laporan-ctrl__title" id="laporan-selected-title">Laporan</h3><p class="muted" id="laporan-selected-desc" style="margin:6px 0 0;font-size:12px;">Pilih filter lalu tampilkan laporan.</p></div><button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" id="laporan-back-menu">Kembali ke Menu Laporan</button></div>' +
+      '  <div class="laporan-ctrl__section"><h3 class="laporan-ctrl__title">Filter Laporan</h3><div class="laporan-ctrl__group">' +
+      '    <div class="laporan-filter__row laporan-filter__row--range"><label class="laporan-filter__field" for="laporan-tgl-dari"><span class="laporan-filter__label">Tanggal Dari</span><input class="laporan-filter__input" type="date" id="laporan-tgl-dari" value=""></label><label class="laporan-filter__field" for="laporan-tgl-sampai"><span class="laporan-filter__label">Tanggal Sampai</span><input class="laporan-filter__input" type="date" id="laporan-tgl-sampai" value=""></label></div>' +
+      '    <div class="laporan-filter__row"><label class="laporan-filter__field" for="laporan-produk"><span class="laporan-filter__label">Pilih Produk</span><select class="laporan-filter__input" id="laporan-produk"><option value="ALL">Semua Produk</option></select></label></div>' +
+      '    <div class="laporan-filter__row"><label class="laporan-filter__field" for="laporan-periode"><span class="laporan-filter__label">Periode Database</span><select class="laporan-filter__input" id="laporan-periode" onchange="WMS.laporan.toggleArsipMode()"><option value="live">Database Utama (Live)</option></select></label></div>' +
+      '    <p id="laporan-periode-status" class="muted" style="margin:8px 0 0;font-size:12px;display:none;" aria-live="polite"></p>' +
+      '    <div class="laporan-filter__actions"><button type="button" class="laporan-filter__btn laporan-filter__btn--primary" id="laporan-preview-btn" aria-busy="false" onclick="WMS.laporan.tampilkanPratinjau()"><span class="spinner" id="laporan-preview-spinner" aria-hidden="true" hidden></span>Tampilkan Laporan</button></div>' +
+      '  </div></div>' +
+      '  <div class="laporan-ctrl__section no-print" style="border-top: 1px solid var(--border); padding-top: 20px; margin-top: 20px;"><button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" style="margin-right: 8px;" onclick="WMS.laporan.cetak()">Cetak / Simpan PDF</button><button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" style="margin-right: 8px;" onclick="WMS.laporan.bukaPengaturanTTD()"><span style="font-size: 11px;">Pengaturan TTD</span></button><button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" id="laporan-hpp-open-btn" onclick="WMS.laporan.bukaHppModal()" style="display:none;"><span style="font-size: 11px;">Kelola Master HPP</span></button></div>' +
+      '  <input type="hidden" id="laporan-entitas" value="EPIC"><input type="hidden" id="laporan-entity-code" value="EPIC"><span id="laporan-periode-badge" style="display:none;"></span><span id="laporan-api-status" style="display:none;"></span><span id="laporan-api-status-label" style="display:none;"></span><a id="laporan-login-link" style="display:none;"></a>' +
+      '</section>' +
       '<section class="laporan-preview" id="laporan-preview">' +
       '  <div class="laporan-preview__actions no-print" id="laporan-preview-actions" hidden>' +
-      '    <button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" onclick="WMS.laporan.cetak()">' +
-      '      Cetak / Simpan PDF' +
-      '    </button>' +
-      '    <button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" id="laporan-unduh-csv" onclick="WMS.laporan.unduhCsv()" disabled>' +
-      '      Unduh CSV' +
-      '    </button>' +
+      '    <button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" onclick="WMS.laporan.cetak()">Cetak / Simpan PDF</button>' +
+      '    <button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" id="laporan-unduh-csv" onclick="WMS.laporan.unduhCsv()" disabled>Unduh CSV</button>' +
+      '    <button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" id="laporan-unduh-excel" onclick="WMS.laporan.unduhExcel()" disabled>Unduh Excel (.xls)</button>' +
+      '    <button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" id="laporan-wa-btn" data-slot="whatsapp" aria-disabled="true" title="Tampilkan pratinjau data terlebih dahulu" disabled>Kirim via WhatsApp</button>' +
       '  </div>' +
-      '' +
       '  <div id="laporan-mode-banner" class="no-print" style="display: none;" aria-live="polite"></div>' +
-      '' +
       '  <div class="laporan-preview__header" id="laporan-preview-header"></div>' +
       '  <div class="laporan-preview__kpi" id="laporan-preview-kpi"></div>' +
-      '  <div class="laporan-preview__table" id="laporan-preview-table">' +
-      '    <table>' +
-      '      <thead><tr><th>Loading...</th></tr></thead>' +
-      '      <tbody><tr><td class="laporan-preview__table__empty" colspan="10">Silakan pilih entitas, jenis laporan, dan rentang tanggal untuk memuat data.</td></tr></tbody>' +
-      '    </table>' +
-      '  </div>' +
+      '  <div class="laporan-preview__table" id="laporan-preview-table"><table><thead><tr><th>Loading...</th></tr></thead><tbody><tr><td class="laporan-preview__table__empty" colspan="10">Pilih menu laporan, isi filter, lalu klik Tampilkan Laporan.</td></tr></tbody></table></div>' +
       '  <div class="laporan-ttd" id="laporan-ttd-preview" aria-live="polite"></div>' +
       '</section>' +
-      '' +
-      '<!-- Modal TTD -->' +
-      '<div id="laporan-ttd-modal" class="modal-backdrop" aria-hidden="true" role="dialog" aria-modal="true">' +
-      '  <div class="modal login-modal" role="dialog" aria-modal="true" aria-labelledby="ttd-modal-title">' +
-      '    <div class="modal__header">' +
-      '      <h2 id="ttd-modal-title">Pengaturan TTD</h2>' +
-      '      <button type="button" class="icon-btn modal__close" data-ttd-close aria-label="Tutup"></button>' +
-      '    </div>' +
-      '    <div class="modal__body" style="max-height: 400px; overflow-y: auto;">' +
-      '      <div style="margin-bottom: 20px;">' +
-      '        <h3 style="font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 8px; color: var(--text-soft);">Pengaju (SPV)</h3>' +
-      '        <div style="display: grid; grid-template-columns: 120px 1fr; gap: 8px; margin-bottom: 12px;">' +
-      '          <span>Nama</span>' +
-      '          <input type="text" class="laporan-filter__input" id="ttd-pengaju-nama" placeholder="Nama SPV">' +
-      '          <span>Jabatan</span>' +
-      '          <input type="text" class="laporan-filter__input" id="ttd-pengaju-jabatan" value="Warehouse Supervisor" readonly>' +
-      '        </div>' +
-      '        <div style="margin-bottom: 12px;">' +
-      '          <span>Kota/Tanggal</span>' +
-      '          <input type="text" class="laporan-filter__input" id="ttd-pengaju-kotatgl" value="" placeholder="Denpasar, 4 Desember 2026">' +
-      '        </div>' +
-      '        <div>' +
-      '          <span>Upload TTD PNG (opsional)</span>' +
-      '          <input type="file" class="laporan-filter__input" id="ttd-pengaju-gambar" accept="image/png, image/jpeg">' +
-      '          <small style="font-size: 10px; color: var(--text-faint);">Maksimal 2MB, tampil di pojok kiri bawah.</small>' +
-      '          <button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" style="margin-top: 4px; padding: 4px 8px; font-size: 11px;" onclick="WMS.laporan.hapusTTDPengaju()">Hapus TTD</button>' +
-      '        </div>' +
-      '      </div>' +
-      '      <div style="margin-bottom: 20px;">' +
-      '        <h3 style="font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 8px; color: var(--text-soft);">Menyetujui (HOD)</h3>' +
-      '        <div style="display: grid; grid-template-columns: 120px 1fr; gap: 8px; margin-bottom: 12px;">' +
-      '          <span>Nama</span>' +
-      '          <input type="text" class="laporan-filter__input" id="ttd-hod-nama" placeholder="Nama HOD">' +
-      '          <span>Jabatan</span>' +
-      '          <input type="text" class="laporan-filter__input" id="ttd-hod-jabatan" value="Head of Department" readonly>' +
-      '        </div>' +
-      '        <div style="margin-bottom: 12px;">' +
-      '          <span>Kota/Tanggal</span>' +
-      '          <input type="text" class="laporan-filter__input" id="ttd-hod-kotatgl" value="" placeholder="Denpasar, 4 Desember 2026">' +
-      '        </div>' +
-      '        <div>' +
-      '          <span>Upload TTD PNG (opsional)</span>' +
-      '          <input type="file" class="laporan-filter__input" id="ttd-hod-gambar" accept="image/png, image/jpeg">' +
-      '          <small style="font-size: 10px; color: var(--text-faint);">Maksimal 2MB, tampil di pojok kanan bawah.</small>' +
-      '          <button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" style="margin-top: 4px; padding: 4px 8px; font-size: 11px;" onclick="WMS.laporan.hapusTTDHod()">Hapus TTD</button>' +
-      '        </div>' +
-      '      </div>' +
-      '    </div>' +
-      '    <div class="modal__footer" style="justify-content: flex-end; gap: 12px;">' +
-      '      <button type="button" class="btn btn--ghost" data-ttd-close>Batal</button>' +
-      '      <button type="button" class="btn btn--primary" onclick="WMS.laporan.simpanTTD()">Simpan</button>' +
-      '    </div>' +
-      '  </div>' +
-      '</div>' +
-      '' +
-      '<!-- Modal WhatsApp -->' +
-      '<div id="laporan-wa-modal" class="modal-backdrop" aria-hidden="true" role="dialog" aria-modal="true">' +
-      '  <div class="modal login-modal" role="dialog" aria-modal="true" aria-labelledby="wa-modal-title">' +
-      '    <div class="modal__header">' +
-      '      <h2 id="wa-modal-title">Kirim Laporan via WhatsApp</h2>' +
-      '      <button type="button" class="icon-btn modal__close" data-wa-close aria-label="Tutup"></button>' +
-      '    </div>' +
-      '    <div class="modal__body">' +
-      '      <p class="muted" style="margin:0 0 12px;font-size:12px;">Pratinjau pesan sebelum dikirim. Anda dapat mengedit teks dan mengisi nomor tujuan (opsional).</p>' +
-      '      <label class="field" for="laporan-wa-phone">' +
-      '        <span class="field__label">Nomor WhatsApp Tujuan (opsional)</span>' +
-      '        <input type="tel" class="input" id="laporan-wa-phone" placeholder="0812xxxxxxxx" autocomplete="tel">' +
-      '        <span class="field__hint">Nomor diawali 0 akan dinormalisasi menjadi 62. Kosongkan untuk membuka WhatsApp tanpa nomor tujuan.</span>' +
-      '      </label>' +
-      '      <label class="field" for="laporan-wa-text" style="margin-top:12px;">' +
-      '        <span class="field__label">Pratinjau Pesan</span>' +
-      '        <textarea class="input laporan-wa-text" id="laporan-wa-text" rows="14" style="min-height:240px;resize:vertical;font-family:inherit;line-height:1.5;"></textarea>' +
-      '      </label>' +
-      '      <div class="laporan-wa-meta"><span id="laporan-wa-char-count">0 karakter</span><span class="muted">Cek kembali sebelum mengirim.</span></div>' +
-      '    </div>' +
-      '    <div class="modal__footer" style="justify-content:flex-end;gap:12px;flex-wrap:wrap;">' +
-      '      <button type="button" class="btn btn--ghost" data-wa-close>Batal</button>' +
-      '      <button type="button" class="btn btn--secondary" id="laporan-wa-copy">Salin Teks</button>' +
-      '      <button type="button" class="btn btn--primary" id="laporan-wa-send">Buka &amp; Kirim via WhatsApp</button>' +
-      '    </div>' +
-      '  </div>' +
-      '</div>';
+      '<div id="laporan-hpp-modal" class="modal-backdrop" aria-hidden="true" role="dialog" aria-modal="true"><div class="modal login-modal" role="dialog" aria-modal="true" aria-labelledby="hpp-modal-title" style="max-width: 1100px; width: min(96vw, 1100px);"><div class="modal__header"><h2 id="hpp-modal-title">Master HPP & Saldo Awal</h2><button type="button" class="icon-btn modal__close" data-hpp-close aria-label="Tutup"></button></div><div class="modal__body" style="max-height: 70vh; overflow: auto;"><p class="muted" id="laporan-hpp-subtitle" style="margin:0 0 12px;font-size:12px;">Kelola HPP FIFO aktif dan saldo awal per entitas.</p><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;"><button type="button" class="btn btn--secondary" id="laporan-hpp-init-btn">Tarik Saldo Awal dari Stok Gudang</button><button type="button" class="btn btn--ghost" id="laporan-hpp-refresh-btn">Muat Ulang</button><span id="laporan-hpp-status" class="muted" style="font-size:12px;"></span></div><div class="table-wrap"><table class="table" id="laporan-hpp-table"><thead><tr><th>Kode SKU</th><th>Nama Barang</th><th class="num">Qty Layer</th><th class="num">HPP FIFO Aktif</th><th class="num">HPP Override / Input Manual</th><th class="num">Total Nilai Persediaan</th><th>Status</th><th>Aksi</th></tr></thead><tbody id="laporan-hpp-tbody"><tr><td colspan="8" class="muted" style="text-align:center;padding:16px;">Memuat data HPP...</td></tr></tbody></table></div></div><div class="modal__footer" style="justify-content:flex-end;gap:12px;"><button type="button" class="btn btn--ghost" data-hpp-close>Tutup</button></div></div></div>' +
+      '<div id="laporan-ttd-modal" class="modal-backdrop" aria-hidden="true" role="dialog" aria-modal="true"><div class="modal login-modal" role="dialog" aria-modal="true" aria-labelledby="ttd-modal-title"><div class="modal__header"><h2 id="ttd-modal-title">Pengaturan TTD</h2><button type="button" class="icon-btn modal__close" data-ttd-close aria-label="Tutup"></button></div><div class="modal__body" style="max-height: 400px; overflow-y: auto;"><div style="margin-bottom: 20px;"><h3 style="font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 8px; color: var(--text-soft);">Pengaju (SPV)</h3><div style="display: grid; grid-template-columns: 120px 1fr; gap: 8px; margin-bottom: 12px;"><span>Nama</span><input type="text" class="laporan-filter__input" id="ttd-pengaju-nama" placeholder="Nama SPV"><span>Jabatan</span><input type="text" class="laporan-filter__input" id="ttd-pengaju-jabatan" value="Warehouse Supervisor" readonly></div><div style="margin-bottom: 12px;"><span>Kota/Tanggal</span><input type="text" class="laporan-filter__input" id="ttd-pengaju-kotatgl" value="" placeholder="Denpasar, 4 Desember 2026"></div><div><span>Upload TTD PNG (opsional)</span><input type="file" class="laporan-filter__input" id="ttd-pengaju-gambar" accept="image/png, image/jpeg"><small style="font-size: 10px; color: var(--text-faint);">Maksimal 2MB, tampil di pojok kiri bawah.</small><button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" style="margin-top: 4px; padding: 4px 8px; font-size: 11px;" onclick="WMS.laporan.hapusTTDPengaju()">Hapus TTD</button></div></div><div style="margin-bottom: 20px;"><h3 style="font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 8px; color: var(--text-soft);">Menyetujui (HOD)</h3><div style="display: grid; grid-template-columns: 120px 1fr; gap: 8px; margin-bottom: 12px;"><span>Nama</span><input type="text" class="laporan-filter__input" id="ttd-hod-nama" placeholder="Nama HOD"><span>Jabatan</span><input type="text" class="laporan-filter__input" id="ttd-hod-jabatan" value="Head of Department" readonly></div><div style="margin-bottom: 12px;"><span>Kota/Tanggal</span><input type="text" class="laporan-filter__input" id="ttd-hod-kotatgl" value="" placeholder="Denpasar, 4 Desember 2026"></div><div><span>Upload TTD PNG (opsional)</span><input type="file" class="laporan-filter__input" id="ttd-hod-gambar" accept="image/png, image/jpeg"><small style="font-size: 10px; color: var(--text-faint);">Maksimal 2MB, tampil di pojok kanan bawah.</small><button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" style="margin-top: 4px; padding: 4px 8px; font-size: 11px;" onclick="WMS.laporan.hapusTTDHod()">Hapus TTD</button></div></div></div><div class="modal__footer" style="justify-content: flex-end; gap: 12px;"><button type="button" class="btn btn--ghost" data-ttd-close>Batal</button><button type="button" class="btn btn--primary" onclick="WMS.laporan.simpanTTD()">Simpan</button></div></div></div>' +
+      '<div id="laporan-wa-modal" class="modal-backdrop" aria-hidden="true" role="dialog" aria-modal="true"><div class="modal login-modal" role="dialog" aria-modal="true" aria-labelledby="wa-modal-title"><div class="modal__header"><h2 id="wa-modal-title">Kirim Laporan via WhatsApp</h2><button type="button" class="icon-btn modal__close" data-wa-close aria-label="Tutup"></button></div><div class="modal__body"><p class="muted" style="margin:0 0 12px;font-size:12px;">Pratinjau pesan sebelum dikirim. Anda dapat mengedit teks dan mengisi nomor tujuan (opsional).</p><label class="field" for="laporan-wa-phone"><span class="field__label">Nomor WhatsApp Tujuan (opsional)</span><input type="tel" class="input" id="laporan-wa-phone" placeholder="0812xxxxxxxx" autocomplete="tel"><span class="field__hint">Nomor diawali 0 akan dinormalisasi menjadi 62. Kosongkan untuk membuka WhatsApp tanpa nomor tujuan.</span></label><label class="field" for="laporan-wa-text" style="margin-top:12px;"><span class="field__label">Pratinjau Pesan</span><textarea class="input laporan-wa-text" id="laporan-wa-text" rows="14" style="min-height:240px;resize:vertical;font-family:inherit;line-height:1.5;"></textarea></label><div class="laporan-wa-meta"><span id="laporan-wa-char-count">0 karakter</span><span class="muted">Cek kembali sebelum mengirim.</span></div></div><div class="modal__footer" style="justify-content:flex-end;gap:12px;flex-wrap:wrap;"><button type="button" class="btn btn--ghost" data-wa-close>Batal</button><button type="button" class="btn btn--secondary" id="laporan-wa-copy">Salin Teks</button><button type="button" class="btn btn--primary" id="laporan-wa-send">Buka &amp; Kirim via WhatsApp</button></div></div></div>';
   }
 
   function mount(panel) {
@@ -204,7 +65,7 @@
 
     // Render sekali per panel; jika router mengosongkan panel saat logout,
     // mount berikutnya akan membangun ulang markup dan init dengan force.
-    if (!panel.querySelector('#laporan-ctrl')) {
+    if (!panel.querySelector('#laporan-menu')) {
       panel.innerHTML = reportMarkup();
     }
 

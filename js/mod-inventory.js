@@ -24,6 +24,8 @@
     kartuVisibleLimit: 100,
     kartuCriteria: null,
     kartuSku: '',
+    kartuDari: '',
+    kartuSampai: '',
     kartuMonth: ui.currentMonthWita(),
     kartuType: '',
     kartuPage: 1,
@@ -149,19 +151,21 @@
               '<option value="TRANSFER">Transfer Antar-Gudang</option>' +
               '<option value="OPNAME">Stock Opname / Adjustment</option>' +
             '</select>' +
+            '<input type="date" id="kartu-dari" class="input input--sm" aria-label="Tanggal dari kartu stok" title="Tanggal dari">' +
+            '<input type="date" id="kartu-sampai" class="input input--sm" aria-label="Tanggal sampai kartu stok" title="Tanggal sampai">' +
             '<select id="kartu-month-filter" class="select select--sm" aria-label="Filter bulan kartu stok">' +
               ui.monthOptionsHtml(monthSeedItems().concat(state.kartuItems), kartuMonthDate, state.kartuMonth, 36) +
             '</select>' +
             '<span class="toolbar__spacer"></span>' +
-            '<span class="toolbar__note">Urut kronologis - <code>Kartu_Stok</code> - Tanpa SKU dibatasi 300 mutasi terbaru; pilih SKU untuk riwayat bulan lama penuh.</span>' +
+            '<span class="toolbar__note">Urut kronologis - <code>Kartu_Stok</code> - Tanpa filter spesifik dibatasi 300 mutasi terbaru. Gunakan Dari/Sampai atau SKU untuk mempersempit data.</span>' +
           '</div>' +
           '<div id="kartu-limit-banner" role="status" aria-live="polite" hidden style="margin:12px 0;padding:12px 14px;border:1px solid #f59e0b;border-left:4px solid #f59e0b;border-radius:10px;background:#fffbeb;color:#92400e;font-size:13px;line-height:1.45;">' +
-            '<strong>Data dibatasi 300 mutasi terbaru.</strong> Pilih SKU tertentu untuk melihat riwayat bulan lama secara penuh.' +
+            '<strong>Data dibatasi 300 mutasi terbaru (batas server).</strong> Gunakan filter Tanggal Dari/Sampai atau pilih SKU tertentu untuk mempersempit riwayat.' +
           '</div>' +
           '<div class="table-wrap">' +
             '<table class="data-table" id="kartu-table">' +
               '<thead><tr>' +
-                '<th class="nowrap">TANGGAL</th><th>SKU</th><th>NAMA OUTLET / KETERANGAN</th><th>JENIS</th>' +
+                '<th class="nowrap">Tanggal</th><th>SKU</th><th>Tujuan / Keterangan</th><th>Jenis</th>' +
                 '<th class="num">SALDO AWAL</th><th class="num">MASUK</th><th class="num">KELUAR</th>' +
                 '<th class="num">SALDO AKHIR</th><th>PIC</th>' +
               '</tr></thead>' +
@@ -662,13 +666,19 @@
     var opts = options || {};
     var tbody = panel && panel.querySelector('#kartu-body');
     var select = panel && panel.querySelector('#kartu-sku');
+    var dariEl = panel && panel.querySelector('#kartu-dari');
+    var sampaiEl = panel && panel.querySelector('#kartu-sampai');
     state.kartuSku = select ? String(select.value || '').trim().toUpperCase() : '';
+    state.kartuDari = dariEl ? String(dariEl.value || '').trim() : '';
+    state.kartuSampai = sampaiEl ? String(sampaiEl.value || '').trim() : '';
 
     if (!opts.silent && !state.kartuLoaded && tbody) tbody.innerHTML = ui.tableLoadingRow(KARTU_COLSPAN, 4);
 
     try {
       var kartuParams = { bulan: state.kartuMonth };
       if (state.kartuSku) kartuParams.kodeSku = state.kartuSku;
+      if (state.kartuDari) kartuParams.dari = state.kartuDari;
+      if (state.kartuSampai) kartuParams.sampai = state.kartuSampai;
       var data = await WMS.api.request('KARTU_STOK', kartuParams);
       if (gen !== kartuLoadGen) return;
       state.kartuItems = kartuSort(data && Array.isArray(data.items) ? data.items : []);
@@ -1175,6 +1185,23 @@
     if (kartuMonthFilter) {
       kartuMonthFilter.addEventListener('change', function () {
         state.kartuMonth = String(kartuMonthFilter.value || '');
+        state.kartuPage = 1;
+        loadKartu({ silent: true });
+      });
+    }
+
+    var kartuDari = root.querySelector('#kartu-dari');
+    if (kartuDari) {
+      kartuDari.addEventListener('change', function () {
+        state.kartuDari = String(kartuDari.value || '').trim();
+        state.kartuPage = 1;
+        loadKartu({ silent: true });
+      });
+    }
+    var kartuSampai = root.querySelector('#kartu-sampai');
+    if (kartuSampai) {
+      kartuSampai.addEventListener('change', function () {
+        state.kartuSampai = String(kartuSampai.value || '').trim();
         state.kartuPage = 1;
         loadKartu({ silent: true });
       });

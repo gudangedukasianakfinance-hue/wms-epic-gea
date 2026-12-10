@@ -382,3 +382,117 @@
       .laporan-tab { flex-basis: 100%; }
       .laporan-preview { padding: 16px; }
     }
+
+/* ==========================================================================
+   Phase 3: Menu kartu + entity banner + filter
+   ========================================================================== */
+.laporan-entity-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  margin: 0 0 16px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  color: #1e3a8a;
+}
+.laporan-entity-banner__title { font-size: 14px; font-weight: 800; letter-spacing: .02em; }
+.laporan-entity-banner__switch { display: flex; gap: 8px; flex-wrap: wrap; }
+.laporan-entity-switch__btn {
+  border: 1px solid #93c5fd;
+  background: #fff;
+  color: #1d4ed8;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.laporan-entity-switch__btn.is-active {
+  background: #1d4ed8;
+  color: #fff;
+  border-color: #1d4ed8;
+}
+
+.laporan-menu__grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 16px;
+}
+.laporan-menu-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 170px;
+  padding: 20px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.04);
+  cursor: pointer;
+  text-align: left;
+  transition: transform .08s ease, box-shadow .12s ease, border-color .12s ease;
+}
+.laporan-menu-card:hover { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(15,23,42,.08); border-color: #93c5fd; }
+.laporan-menu-card__icon { font-size: 28px; line-height: 1; }
+.laporan-menu-card__title { font-size: 16px; font-weight: 800; color: #0f172a; }
+.laporan-menu-card__desc { font-size: 13px; color: #475569; line-height: 1.5; }
+.laporan-menu-card__badges { display: flex; gap: 6px; flex-wrap: wrap; margin-top: auto; }
+.laporan-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #e2e8f0;
+  color: #334155;
+}
+.laporan-badge--finance { background: #fef3c7; color: #92400e; }
+.laporan-badge--supervisor { background: #dbeafe; color: #1e40af; }
+
+.laporan-filter { margin-top: 8px; }
+.laporan-filter__grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  align-items: end;
+}
+.laporan-filter__field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.laporan-filter__field--action { justify-content: flex-end; }
+.laporan-filter__field--action .laporan-btn { width: 100%; min-height: 42px; }
+.laporan-filter__selected { margin-bottom: 14px; }
+.laporan-filter__selected-title { font-size: 18px; font-weight: 800; color: #0f172a; }
+.laporan-filter__selected-desc { font-size: 13px; color: #64748b; margin-top: 4px; }
+.laporan-link-btn {
+  background: transparent;
+  border: 0;
+  color: #2563eb;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+  margin-bottom: 10px;
+}
+.laporan-link-btn:hover { text-decoration: underline; }
+
+.kpi-card--highlight {
+  border: 2px solid #f59e0b;
+  background: linear-gradient(180deg, #fffbeb 0%, #ffffff 100%);
+}
+.kpi-card--highlight .kpi-value { color: #b45309; font-size: 22px; }
+.kpi-card--highlight .kpi-label { color: #92400e; font-weight: 800; }
+
+@media (max-width: 1200px) {
+  .laporan-menu__grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .laporan-menu__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .laporan-filter__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .laporan-menu__grid { grid-template-columns: 1fr; }
+  .laporan-filter__grid { grid-template-columns: 1fr; }
+  .laporan-entity-banner { flex-direction: column; align-items: flex-start; }
+}
