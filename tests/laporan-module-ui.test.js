@@ -99,6 +99,14 @@ test('markup filter modul SPA memakai rentang tanggal 2 kolom dan slot WhatsApp'
   assert.match(markup, /data-report-menu="persediaan"/);
   assert.match(markup, /data-report-menu="penerimaan"/);
   assert.match(markup, /data-report-menu="barang-keluar"/);
+  assert.match(markup, /laporan-menu-card__icon--so[\s\S]*?<svg/);
+  assert.match(markup, /laporan-menu-card__icon--kartu[\s\S]*?<svg/);
+  assert.match(markup, /laporan-menu-card__icon--persediaan[\s\S]*?<svg/);
+  assert.match(markup, /laporan-menu-card__icon--inbound[\s\S]*?<svg/);
+  assert.match(markup, /laporan-menu-card__icon--outbound[\s\S]*?<svg/);
+  assert.doesNotMatch(markup, /laporan-menu-card__desc/);
+  assert.doesNotMatch(markup, /Pemisahan Entitas/);
+  assert.match(markup, /id="laporan-entity-title"/);
 });
 
 test('sidebar cv-epic.html dan pt-gea.html memuat menu Laporan satu grup Operasional', function () {
@@ -148,6 +156,10 @@ test('laporan.html tetap kompatibel dan memakai CSS/filter baru', function () {
   assert.match(html, /WMS\.laporan\.tampilkanLaporan\(\)/);
   assert.match(html, /data-report-menu="so"/);
   assert.match(html, /data-report-menu="persediaan"/);
+  assert.match(html, /id="laporan-entity-title"/);
+  assert.doesNotMatch(html, /data-entity-switch="EPIC"/);
+  assert.doesNotMatch(html, /Pemisahan Entitas/);
+  assert.match(html, /laporan-menu-card__icon--so[\s\S]*?<svg/);
 });
 
 test('css/laporan.css memakai layout 2 kolom dan menyembunyikan spinner default', function () {

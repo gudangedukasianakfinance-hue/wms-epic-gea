@@ -193,17 +193,17 @@ test('Phase 3 role gate: SUPERVISOR melihat KPI Total Nilai Persediaan', async f
   assert.ok(kpiHtml.indexOf('Total Nilai Persediaan') !== -1, 'Supervisor harus melihat KPI nilai persediaan');
 });
 
-test('Phase 3 entity switch ALL akses: tombol EPIC/GEA tampil dan request memakai entitas terpilih', async function () {
+test('Phase 3 single-entity: banner menampilkan entitas aktif dan request terkunci pada entitas konteks', async function () {
   const h = loadLaporan({ role: 'SUPERVISOR', aksesGudang: 'ALL' });
   await h.WMS.laporan.init({ force: true });
-  assert.equal(h.byId('laporan-entity-switch').hidden, false);
-  // switch to GEA
-  h.entityButtons.find(function (b) { return b.getAttribute('data-entity-switch') === 'GEA'; }).click();
+  // no dual switcher
+  assert.equal(h.byId('laporan-entity-switch').hidden, true);
+  assert.match(h.byId('laporan-entity-title').textContent, /ENTITAS:\s*CV EPIC/);
   h.menuButtons.find(function (b) { return b.getAttribute('data-report-menu') === 'persediaan'; }).click();
   await h.WMS.laporan.tampilkanLaporan();
   const reportReqs = h.requests.filter(function (r) { return r.action === 'REPORT_DATA'; });
   const last = reportReqs[reportReqs.length - 1];
-  assert.equal(last.params.entitas, 'GEA');
+  assert.equal(last.params.entitas, 'EPIC');
 });
 
 test('Phase 3 CSV/Excel export uses raw numeric values for finance/qty columns', function () {

@@ -586,25 +586,38 @@
 
   function setEntityBanner() {
     var title = byId('laporan-entity-title');
+    var logo = byId('laporan-entity-logo');
+    var fallback = byId('laporan-entity-logo-fallback');
     var entity = state.entity || (WMS.warehouses && WMS.warehouses[state.entityCode]) || {};
     var name = entity.company || entity.name || (state.entityCode === 'GEA' ? 'PT GEA' : 'CV EPIC');
-    if (title) title.textContent = 'ENTITAS AKTIF: ' + name;
-    Array.prototype.forEach.call(queryAll('[data-entity-switch]'), function (btn) {
-      var code = String(btn.getAttribute('data-entity-switch') || '').toUpperCase();
-      btn.classList.toggle('is-active', code === state.entityCode);
-    });
-  }
+    var code = String(state.entityCode || 'EPIC').toUpperCase() === 'GEA' ? 'GEA' : 'EPIC';
+    var logoSrc = code === 'GEA' ? 'assets/img/logo-gea.png' : 'assets/img/logo-epic.png';
 
-  function canSwitchEntity() {
-    var session = resolveSessionData();
-    var access = String((session && session.user && session.user.aksesGudang) || '').toUpperCase();
-    return access === 'ALL';
+    if (title) title.textContent = 'ENTITAS: ' + name;
+    if (logo) {
+      logo.alt = 'Logo ' + name;
+      if (logo.getAttribute('src') !== logoSrc) logo.setAttribute('src', logoSrc);
+      logo.style.display = '';
+      logo.onerror = function () {
+        logo.style.display = 'none';
+        if (fallback) fallback.hidden = false;
+      };
+      // if image already failed/cached-missing, keep fallback logic simple
+      if (logo.complete && logo.naturalWidth === 0 && logo.getAttribute('src')) {
+        logo.style.display = 'none';
+        if (fallback) fallback.hidden = false;
+      } else if (fallback) {
+        fallback.hidden = true;
+      }
+    } else if (fallback) {
+      fallback.hidden = false;
+    }
   }
 
   function syncEntitySwitch() {
+    // Fase 3 UI disederhanakan: satu entitas aktif saja (tanpa switcher ganda).
     var wrap = byId('laporan-entity-switch');
-    if (!wrap) { setEntityBanner(); return; }
-    wrap.hidden = !canSwitchEntity();
+    if (wrap) wrap.hidden = true;
     setEntityBanner();
   }
 
