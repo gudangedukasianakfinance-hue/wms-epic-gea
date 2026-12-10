@@ -14,16 +14,28 @@
 
   var WMS = global.WMS = global.WMS || {};
 
+  function detectActiveEntity() {
+    var code = '';
+    try { code = String((global.document && global.document.body && global.document.body.getAttribute('data-warehouse')) || '').toUpperCase(); } catch (e) {}
+    if (code !== 'EPIC' && code !== 'GEA') {
+      code = String((global.WMS && global.WMS.warehouseCode) || '').toUpperCase();
+    }
+    return code === 'GEA' ? 'GEA' : 'EPIC';
+  }
+
   function reportMarkup() {
+    var entityCode = detectActiveEntity();
+    var entityName = entityCode === 'GEA' ? 'PT GEA' : 'CV EPIC';
+    var logoSrc = entityCode === 'GEA' ? 'assets/img/logo-gea.png' : 'assets/img/logo-epic.png';
     return '' +
       '<section class="laporan-menu" id="laporan-menu">' +
       '  <div class="laporan-entity-banner" id="laporan-entity-banner">' +
       '    <div class="laporan-entity-banner__brand">' +
-      '      <img class="laporan-entity-banner__logo" id="laporan-entity-logo" src="assets/img/logo-epic.png" alt="Logo CV EPIC">' +
+      '      <img class="laporan-entity-banner__logo" id="laporan-entity-logo" src="' + logoSrc + '" alt="Logo ' + entityName + '">' +
       '      <span class="laporan-entity-banner__logo-fallback" id="laporan-entity-logo-fallback" aria-hidden="true" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21h18"/><path d="M5 21V7l8-4 6 3v15"/><path d="M9 21v-6h6v6"/><path d="M9 10h.01M15 10h.01M15 14h.01"/></svg></span>' +
       '      <div class="laporan-entity-banner__identity">' +
       '        <p class="laporan-entity-banner__eyebrow">Pusat Laporan</p>' +
-      '        <h2 class="laporan-entity-banner__title" id="laporan-entity-title">ENTITAS: CV EPIC</h2>' +
+      '        <h2 class="laporan-entity-banner__title" id="laporan-entity-title">ENTITAS: ' + entityName + '</h2>' +
       '      </div>' +
       '    </div>' +
       '  </div>' +
@@ -64,7 +76,7 @@
       '    <div class="laporan-filter__actions"><button type="button" class="laporan-filter__btn laporan-filter__btn--primary" id="laporan-preview-btn" aria-busy="false" onclick="WMS.laporan.tampilkanLaporan()"><span class="spinner" id="laporan-preview-spinner" aria-hidden="true" hidden></span>Tampilkan Laporan</button></div>' +
       '  </div></div>' +
       '  <div class="laporan-ctrl__section no-print" style="border-top: 1px solid var(--border); padding-top: 20px; margin-top: 20px;"><button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" style="margin-right: 8px;" onclick="WMS.laporan.cetak()">Cetak / Simpan PDF</button><button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" style="margin-right: 8px;" onclick="WMS.laporan.bukaPengaturanTTD()"><span style="font-size: 11px;">Pengaturan TTD</span></button><button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" id="laporan-hpp-open-btn" onclick="WMS.laporan.bukaHppModal()" style="display:none;"><span style="font-size: 11px;">Kelola Master HPP</span></button></div>' +
-      '  <input type="hidden" id="laporan-entitas" value="EPIC"><input type="hidden" id="laporan-entity-code" value="EPIC"><span id="laporan-periode-badge" style="display:none;"></span><span id="laporan-api-status" style="display:none;"></span><span id="laporan-api-status-label" style="display:none;"></span><a id="laporan-login-link" style="display:none;"></a>' +
+      '  <input type="hidden" id="laporan-entitas" value="' + entityCode + '"><input type="hidden" id="laporan-entity-code" value="' + entityCode + '"><span id="laporan-periode-badge" style="display:none;"></span><span id="laporan-api-status" style="display:none;"></span><span id="laporan-api-status-label" style="display:none;"></span><a id="laporan-login-link" style="display:none;"></a>' +
       '</section>' +
       '<section class="laporan-preview" id="laporan-preview">' +
       '  <div class="laporan-preview__actions no-print" id="laporan-preview-actions" hidden>' +
@@ -101,6 +113,9 @@
   }
 
   function refresh() {
+    if (WMS.laporan && typeof WMS.laporan.syncShellEntity === 'function') {
+      try { WMS.laporan.syncShellEntity(); } catch (e) {}
+    }
     if (WMS.laporan && typeof WMS.laporan.loadArchiveList === 'function') {
       return WMS.laporan.loadArchiveList();
     }

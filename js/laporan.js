@@ -490,8 +490,40 @@
     return 'EPIC';
   }
 
+  function normalizeEntityCode(code) {
+    var value = String(code || '').trim().toUpperCase();
+    return (value === 'EPIC' || value === 'GEA') ? value : '';
+  }
+
+  function resolveShellEntity() {
+    var bodyCode = '';
+    try {
+      bodyCode = normalizeEntityCode(global.document && global.document.body && global.document.body.getAttribute('data-warehouse'));
+      if (bodyCode) return bodyCode;
+    } catch (error) {}
+
+    // Fallback ke WMS/router hanya bila benar-benar dalam konteks SPA mount
+    // (root panel ada). Jangan mengunci standalone laporan.html hanya karena
+    // WMS.warehouseCode global terset.
+    if (getRoot()) {
+      var wm = global.WMS || WMS || {};
+      var wmCode = normalizeEntityCode(wm.warehouseCode);
+      if (wmCode) return wmCode;
+      try {
+        var routerCode = normalizeEntityCode(wm.router && wm.router.state && wm.router.state.warehouse);
+        if (routerCode) return routerCode;
+      } catch (error2) {}
+    }
+
+    return '';
+  }
+
+  function isSpaShellContext() {
+    return !!getRoot() || !!normalizeEntityCode(global.document && global.document.body && global.document.body.getAttribute('data-warehouse'));
+  }
+
   function applyEntityContext(code) {
-    var entity = code === 'EPIC' || code === 'GEA' ? code : 'EPIC';
+    var entity = normalizeEntityCode(code) || 'EPIC';
     state.entityCode = entity;
     state.entity = (WMS.warehouses && WMS.warehouses[entity]) || null;
 
@@ -514,6 +546,34 @@
     return entity;
   }
 
+  function syncEntityContextFromShell(options) {
+    var opts = options || {};
+    var shellEntity = resolveShellEntity();
+    var inSpa = !!getRoot() || !!shellEntity;
+    var next = '';
+
+    if (inSpa && shellEntity) {
+      next = shellEntity;
+    } else {
+      next = normalizeEntityCode(opts.fallback) || normalizeEntityCode(state.entityCode) || resolveContextEntity();
+    }
+
+    var changed = normalizeEntityCode(state.entityCode) !== next;
+    applyEntityContext(next);
+    setEntityOption(next);
+    syncEntitySwitch();
+    updateSessionBadge();
+
+    if (changed) {
+      state.archives = [];
+      state.data = [];
+      state.reportLoaded = false;
+      state.summary = null;
+    }
+
+    return next;
+  }
+
   /**
    * Pembungkus tunggal WMS.api.request:
    * - memastikan sesi auth sudah diinisialisasi,
@@ -521,10 +581,14 @@
    * - mengirim warehouse sesuai entitas yang dipilih.
    */
   function requestApi(action, params) {
-    var entity = state.entityCode === 'EPIC' || state.entityCode === 'GEA'
-      ? state.entityCode
-      : applyEntityContext(resolveContextEntity());
+    // Kunci entitas ke shell SPA aktif sebelum request keluar.
+    var shellEntity = resolveShellEntity();
+    if ((!!getRoot() || !!shellEntity) && shellEntity) {
+      applyEntityContext(shellEntity);
+      setEntityOption(shellEntity);
+    }
 
+    var entity = normalizeEntityCode(state.entityCode) || applyEntityContext(resolveSelectedEntity());
     applyEntityContext(entity);
     ensureApiSession();
 
@@ -537,6 +601,12 @@
 
     payload.token = token;
     payload.warehouse = entity;
+    if (payload.entitas === undefined || payload.entitas === null || payload.entitas === '') {
+      payload.entitas = entity;
+    }
+    if (payload.entity === undefined || payload.entity === null || payload.entity === '') {
+      payload.entity = entity;
+    }
 
     if (!WMS.api || typeof WMS.api.request !== 'function') {
       return Promise.reject(new Error('API WMS belum siap.'));
@@ -810,17 +880,21 @@
    * ===================================================================== */
 
   function resolveSelectedEntity() {
+    var shellEntity = resolveShellEntity();
+    if ((!!getRoot() || !!shellEntity) && shellEntity) return shellEntity;
+
     var select = byId('laporan-entitas');
-    var value = select ? String(select.value || '').toUpperCase() : '';
+    var value = normalizeEntityCode(select ? select.value : '');
     var hidden = byId('laporan-entity-code');
 
-    if (value === 'EPIC' || value === 'GEA') return value;
-    if (state.entityCode === 'EPIC' || state.entityCode === 'GEA') return state.entityCode;
+    if (value) return value;
+    if (normalizeEntityCode(state.entityCode)) return normalizeEntityCode(state.entityCode);
 
     var fromUrl = readUrlEntity();
     if (fromUrl) return fromUrl;
 
-    if (hidden && (hidden.value === 'EPIC' || hidden.value === 'GEA')) return hidden.value;
+    var hiddenCode = normalizeEntityCode(hidden && hidden.value);
+    if (hiddenCode) return hiddenCode;
 
     return resolveContextEntity();
   }
@@ -2413,12 +2487,21 @@
       savedJenis = '';
     }
 
-    // URL (?from=EPIC/GEA) adalah sumber paling otoritatif, lalu pilihan
-    // terakhir pengguna, lalu sesi aktif.
+    // SPA shell (pt-gea/cv-epic) = konteks gudang aktif portal adalah sumber
+    // otoritatif tertinggi agar tidak nyangkut entitas/localStorage portal lain.
+    // Standalone (laporan.html) tetap: ?from -> localStorage/sesi -> fallback.
+    var shellEntity = resolveShellEntity();
+    var inSpa = !!getRoot() || !!shellEntity;
     var urlEntity = readUrlEntity();
-    var entity = urlEntity ||
-      (savedEntity === 'EPIC' || savedEntity === 'GEA' ? savedEntity : resolveSelectedEntity());
+    var entity;
+    if (inSpa && shellEntity) {
+      entity = shellEntity;
+    } else {
+      entity = urlEntity ||
+        (savedEntity === 'EPIC' || savedEntity === 'GEA' ? savedEntity : resolveSelectedEntity());
+    }
 
+    applyEntityContext(entity);
     setEntityOption(entity);
 
     // Inisialisasi sesi SEBELUM request API agar token otomatis disisipkan.
@@ -2426,6 +2509,8 @@
     bindSessionEvents();
     updateSessionBadge();
     state.userRole = getUserRole();
+    // Pastikan DOM/banner/state terkunci ke entitas shell aktif pada mode SPA.
+    syncEntityContextFromShell({ fallback: entity });
 
     if (savedJenis && JENIS_LAPORAN[savedJenis]) {
       state.jenisSaatIni = savedJenis;
@@ -2481,6 +2566,8 @@
     state.data = [];
   };
 
+  WMS.laporan.syncShellEntity = syncEntityContextFromShell;
+  WMS.laporan.resolveShellEntity = resolveShellEntity;
   WMS.laporan.buildBasoItems = buildBasoItems;
   WMS.laporan.columnValue = columnValue;
   WMS.laporan.formatDisplayValue = formatDisplayValue;
