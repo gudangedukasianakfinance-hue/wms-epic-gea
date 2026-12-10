@@ -2234,6 +2234,25 @@
     el.style.color = isError ? '#b91c1c' : '';
   }
 
+  function lookupMasterNamaBarang_(kodeSku) {
+    var sku = String(kodeSku || '').trim().toUpperCase();
+    if (!sku) return '';
+    try {
+      if (WMS.master && typeof WMS.master.find === 'function') {
+        var found = WMS.master.find(sku);
+        if (found) return String(found.Nama_Barang || found.namaBarang || '').trim();
+      }
+      if (WMS.master && Array.isArray(WMS.master.data)) {
+        for (var i = 0; i < WMS.master.data.length; i++) {
+          var row = WMS.master.data[i] || {};
+          var rowSku = String(row.Kode_SKU || row.kodeSku || '').trim().toUpperCase();
+          if (rowSku === sku) return String(row.Nama_Barang || row.namaBarang || '').trim();
+        }
+      }
+    } catch (e) {}
+    return '';
+  }
+
   function renderHppRows(items) {
     var tbody = byId('laporan-hpp-tbody');
     if (!tbody) return;
@@ -2244,8 +2263,9 @@
     }
 
     tbody.innerHTML = items.map(function (item) {
-      var sku = escapeHtml(item.Kode_SKU || item.kodeSku || '');
-      var nama = escapeHtml(item.Nama_Barang || item.namaBarang || '-');
+      var skuRaw = String(item.Kode_SKU || item.kodeSku || '').trim();
+      var sku = escapeHtml(skuRaw);
+      var nama = escapeHtml(item.Nama_Barang || item.namaBarang || lookupMasterNamaBarang_(skuRaw) || '-');
       var qtyAktif = toNumber(item.Qty_Layer_Aktif != null ? item.Qty_Layer_Aktif : item.qtyLayerAktif);
       var qtyKarantina = toNumber(item.Qty_Layer_Karantina != null ? item.Qty_Layer_Karantina : item.qtyLayerKarantina);
       var qtyTotal = qtyAktif + qtyKarantina;
@@ -2294,14 +2314,27 @@
 
   WMS.laporan.bukaHppModal = function () {
     if (!canAccessHppFinance()) {
-      toast('Hanya SUPERVISOR/HOD/FINANCE yang dapat mengakses Master HPP.', 'warning');
+      showToast('Akses Master HPP hanya untuk Supervisor/HOD/Finance.', 'warn');
       return;
     }
+    syncEntityContextFromShell();
+    // Non-blocking: muat master agar fallback Nama_Barang tersedia.
+    try {
+      if (WMS.master && typeof WMS.master.load === 'function') {
+        var p = WMS.master.load();
+        if (p && typeof p.then === 'function') {
+          p.then(function () {
+            if (WMS.laporan && Array.isArray(WMS.laporan._lastHppItems) && WMS.laporan._lastHppItems.length) {
+              renderHppRows(WMS.laporan._lastHppItems);
+            }
+          }).catch(function () {});
+        }
+      }
+    } catch (e) {}
     var modal = byId('laporan-hpp-modal');
-    if (modal) {
-      modal.classList.add('is-open');
-      modal.setAttribute('aria-hidden', 'false');
-    }
+    if (!modal) return;
+    modal.classList.add('is-open');
+    modal.setAttribute('aria-hidden', 'false');
     WMS.laporan.muatMasterHpp().catch(function () {});
   };
 

@@ -315,6 +315,86 @@ function summarizeHppLayers_(layers) {
   return bySku;
 }
 
+function parseHppDateMs_(value) {
+  if (!value) return -1;
+  if (value instanceof Date) {
+    var t = value.getTime();
+    return isNaN(t) ? -1 : t;
+  }
+  var d = new Date(value);
+  var ms = d.getTime();
+  if (!isNaN(ms)) return ms;
+  // try dd/mm/yyyy
+  var s = String(value || '').trim();
+  var m = s.match(/^(d{1,2})[/-](d{1,2})[/-](d{2,4})$/);
+  if (m) {
+    var y = Number(m[3]); if (y < 100) y += 2000;
+    ms = new Date(y, Number(m[2]) - 1, Number(m[1])).getTime();
+    return isNaN(ms) ? -1 : ms;
+  }
+  return -1;
+}
+
+function buildHppMasterBarangLookup_() {
+  const map = {};
+  let records;
+  try { records = readSheetRecords_(getMasterSpreadsheet_(), CONFIG.TABS.MASTER_BARANG); } catch (e) { return map; }
+  if (!records || !records.sheet) return map;
+  (records.rows || []).forEach(function (row) {
+    const rec = row.record || {};
+    const sku = normalizeText_(rec.Kode_SKU).toUpperCase();
+    if (!sku) return;
+    map[sku] = {
+      Kode_SKU: sku,
+      Nama_Barang: normalizeText_(rec.Nama_Barang),
+      Kategori: normalizeText_(rec.Kategori),
+      Satuan: normalizeText_(rec.Satuan)
+    };
+  });
+  return map;
+}
+
+function findLatestApprovedProcurementPrice_(entitas, kodeSku) {
+  const entity = normalizeHppEntity_(entitas);
+  const sku = normalizeText_(kodeSku).toUpperCase();
+  if (!entity || !sku) return 0;
+  let records;
+  try { records = readSheetRecords_(getWarehouseSpreadsheet_(entity), CONFIG.TABS.PENGAJUAN_ORDER); } catch (e) { return 0; }
+  if (!records || !records.sheet) return 0;
+
+  let best = 0;
+  let bestTime = -1;
+  (records.rows || []).forEach(function (row) {
+    const record = row.record || {};
+    if (normalizeText_(record.Kode_SKU).toUpperCase() !== sku) return;
+    if (normalizeText_(record.Status_Pengajuan).toUpperCase() !== 'APPROVED') return;
+    const price = roundHpp_(record.Harga_Satuan);
+    if (!(price > 0)) return;
+    const t = parseHppDateMs_(record.Tanggal);
+    if (t >= bestTime) { bestTime = t; best = price; }
+  });
+  if (best > 0) return best;
+  // fallback to existing behavior
+  return findApprovedProcurementPrice_(entity, sku, '');
+}
+
+function findLatestNonZeroLayerPrice_(layerRecords, entitas, kodeSku) {
+  const entity = normalizeHppEntity_(entitas);
+  const sku = normalizeText_(kodeSku).toUpperCase();
+  let best = 0;
+  let bestTime = -1;
+  (layerRecords && layerRecords.rows ? layerRecords.rows : []).forEach(function (row) {
+    const rec = row.record || {};
+    if (entity && normalizeHppEntity_(rec.Entitas) !== entity) return;
+    if (normalizeText_(rec.Kode_SKU).toUpperCase() !== sku) return;
+    const price = roundHpp_(rec.Harga_HPP);
+    if (!(price > 0)) return;
+    const t = parseHppDateMs_(rec.Tanggal_Masuk);
+    if (t >= bestTime) { bestTime = t; best = price; }
+  });
+  return best;
+}
+
 /**
  * Membentuk item Master_HPP dari data master eksisting + ringkasan layer.
  *
@@ -324,9 +404,12 @@ function summarizeHppLayers_(layers) {
  * @param {Object|null} summary Ringkasan layer.
  * @return {Object} Item Master_HPP lengkap.
  */
-function buildHppMasterItem_(entitas, kodeSku, masterRow, summary) {
+function buildHppMasterItem_(entitas, kodeSku, masterRow, summary, masterLookup) {
   const master = masterRow || {};
   const agg = summary || null;
+  const sku = normalizeText_(kodeSku).toUpperCase();
+  const lookup = (masterLookup && masterLookup[sku]) || (masterLookup && typeof masterLookup === 'object' && !masterLookup[sku] ? null : null);
+  const lookupRow = (masterLookup && masterLookup[sku]) ? masterLookup[sku] : {};
   const override = master.Harga_HPP_Override === '' || master.Harga_HPP_Override === undefined
     ? 0
     : roundHpp_(master.Harga_HPP_Override);
@@ -349,10 +432,10 @@ function buildHppMasterItem_(entitas, kodeSku, masterRow, summary) {
 
   return {
     Entitas: normalizeHppEntity_(entitas),
-    Kode_SKU: normalizeText_(kodeSku).toUpperCase(),
-    Nama_Barang: normalizeText_(master.Nama_Barang),
-    Kategori: normalizeText_(master.Kategori),
-    Satuan: normalizeText_(master.Satuan),
+    Kode_SKU: sku,
+    Nama_Barang: normalizeText_(master.Nama_Barang) || normalizeText_(lookupRow.Nama_Barang) || '',
+    Kategori: normalizeText_(master.Kategori) || normalizeText_(lookupRow.Kategori) || '',
+    Satuan: normalizeText_(master.Satuan) || normalizeText_(lookupRow.Satuan) || '',
     Harga_HPP_FIFO: hargaFifo,
     Harga_HPP_Rata2: hargaRata2,
     Harga_HPP_Override: override,
@@ -831,6 +914,7 @@ function refreshMasterHpp_(entitas, kodeSkuFilter, updatedBy) {
   const layerRecords = getHppLayerRecords_(entity);
   const summaryBySku = summarizeHppLayers_(normalizeHppLayerRows_(layerRecords, entity));
   const masterRecords = getMasterHppRecords_();
+  const masterBarangLookup = buildHppMasterBarangLookup_();
   const now = currentTimestamp_();
   const actor = normalizeText_(updatedBy) || 'Sistem HPP';
 
@@ -855,7 +939,7 @@ function refreshMasterHpp_(entitas, kodeSkuFilter, updatedBy) {
 
   skuList.forEach(function (sku) {
     const existing = existingByKey[sku] || null;
-    const item = buildHppMasterItem_(entity, sku, existing ? existing.record : null, summaryBySku[sku] || null);
+    const item = buildHppMasterItem_(entity, sku, existing ? existing.record : null, summaryBySku[sku] || null, masterBarangLookup);
 
     item.Updated_At = now;
     item.Updated_By = actor;
@@ -891,7 +975,8 @@ function lookupHpp_(ctx) {
   const summary = summarizeHppLayers_(normalizeHppLayerRows_(layerRecords, entitas))[kodeSku] || null;
   const masterRecords = getMasterHppRecords_();
   const masterRow = findHppMasterRow_(masterRecords, entitas, kodeSku);
-  const item = buildHppMasterItem_(entitas, kodeSku, masterRow ? masterRow.record : null, summary);
+  const masterBarangLookup = buildHppMasterBarangLookup_();
+  const item = buildHppMasterItem_(entitas, kodeSku, masterRow ? masterRow.record : null, summary, masterBarangLookup);
 
   return {
     entitas: entitas,
@@ -921,6 +1006,7 @@ function listHpp_(ctx) {
   const layerRecords = getHppLayerRecords_(entitas);
   const summaryBySku = summarizeHppLayers_(normalizeHppLayerRows_(layerRecords, entitas));
   const masterRecords = getMasterHppRecords_();
+  const masterBarangLookup = buildHppMasterBarangLookup_();
   const masterBySku = {};
   const skuFilter = normalizeText_(getOptionalParam_(ctx, 'kodeSku')).toUpperCase();
 
@@ -938,7 +1024,7 @@ function listHpp_(ctx) {
   const items = Object.keys(keys).filter(function (sku) {
     return !skuFilter || sku === skuFilter;
   }).sort().map(function (sku) {
-    return buildHppMasterItem_(entitas, sku, masterBySku[sku] || null, summaryBySku[sku] || null);
+    return buildHppMasterItem_(entitas, sku, masterBySku[sku] || null, summaryBySku[sku] || null, masterBarangLookup);
   });
 
   return {
@@ -1025,7 +1111,8 @@ function upsertHpp_(ctx) {
 
     const existing = findHppMasterRow_(masterRecords, entitas, kodeSku);
     const summary = summarizeHppLayers_(normalizeHppLayerRows_(layerRecords, entitas))[kodeSku] || null;
-    const item = buildHppMasterItem_(entitas, kodeSku, existing ? existing.record : null, summary);
+    const masterBarangLookup = buildHppMasterBarangLookup_();
+    const item = buildHppMasterItem_(entitas, kodeSku, existing ? existing.record : null, summary, masterBarangLookup);
 
     item.Harga_HPP_Override = roundHpp_(harga);
     item.Pakai_Override = pakaiOverride;
@@ -1178,6 +1265,7 @@ function initOpeningHpp_(ctx) {
     const stockRecords = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.STOK_GUDANG);
     const layerRecords = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.HPP_LAYER);
     const masterRecords = getMasterHppRecords_();
+    const masterBarangLookup = buildHppMasterBarangLookup_();
     const masterBySku = {};
 
     (masterRecords.rows || []).forEach(function (row) {
@@ -1188,6 +1276,7 @@ function initOpeningHpp_(ctx) {
 
     let created = 0;
     let skipped = 0;
+    let updatedZeroLayers = 0;
     const items = [];
 
     (stockRecords.rows || []).forEach(function (row) {
@@ -1197,16 +1286,26 @@ function initOpeningHpp_(ctx) {
 
       const qtyAktif = Math.max(0, toNumber_(record.Stok_Aktif));
       const qtyKarantina = Math.max(0, toNumber_(record.Stok_Karantina));
-
       if (qtyAktif <= 0 && qtyKarantina <= 0) return;
 
+      // seed nama/kategori/satuan dari stok gudang bila master belum punya
+      const masterLookupRow = masterBarangLookup[kodeSku] || (masterBarangLookup[kodeSku] = {});
+      if (!normalizeText_(masterLookupRow.Nama_Barang)) masterLookupRow.Nama_Barang = normalizeText_(record.Nama_Barang);
+      if (!normalizeText_(masterLookupRow.Kategori)) masterLookupRow.Kategori = normalizeText_(record.Kategori);
+      if (!normalizeText_(masterLookupRow.Satuan)) masterLookupRow.Satuan = normalizeText_(record.Satuan);
+
       const statuses = [
-        { status: 'AKTIF', qty: qtyAktif, price: resolveHppOpeningPrice_(priceMap, masterBySku, kodeSku, 'AKTIF') },
-        { status: 'KARANTINA', qty: qtyKarantina, price: resolveHppOpeningPrice_(priceMap, masterBySku, kodeSku, 'KARANTINA') }
+        { status: 'AKTIF', qty: qtyAktif },
+        { status: 'KARANTINA', qty: qtyKarantina }
       ];
 
       statuses.forEach(function (entry) {
         if (entry.qty <= 0) return;
+
+        let price = resolveHppOpeningPrice_(priceMap, masterBySku, kodeSku, entry.status);
+        if (!(price > 0)) price = roundHpp_(findLatestApprovedProcurementPrice_(entitas, kodeSku));
+        if (!(price > 0)) price = roundHpp_(findLatestNonZeroLayerPrice_(layerRecords, entitas, kodeSku));
+        if (price < 0) price = 0;
 
         const layerKey = 'OPENING|' + entitas + '|' + kodeSku + '|' + entry.status;
         const result = createInboundLayer_({
@@ -1218,9 +1317,26 @@ function initOpeningHpp_(ctx) {
           jenisSumber: 'OPENING',
           statusStok: entry.status,
           qtyMasuk: entry.qty,
-          hargaHpp: entry.price,
+          hargaHpp: price,
           records: layerRecords
         });
+
+        // Jika layer OPENING sudah ada tapi masih 0 dan sekarang ada harga otomatis, update.
+        if (!result.created && result.existed && price > 0 && result.layer && result.layer.rowNumber) {
+          const existingHarga = roundHpp_(result.layer.Harga_HPP);
+          if (!(existingHarga > 0)) {
+            const qtySisa = Math.max(0, toNumber_(result.layer.Qty_Sisa));
+            updateRecordFields_(layerRecords, result.layer.rowNumber, {
+              Harga_HPP: roundHpp_(price),
+              Nilai_Sisa: roundHpp_(qtySisa * price),
+              Updated_At: currentTimestamp_()
+            });
+            // keep in-memory record consistent for subsequent lookups
+            result.layer.Harga_HPP = roundHpp_(price);
+            result.layer.Nilai_Sisa = roundHpp_(qtySisa * price);
+            updatedZeroLayers++;
+          }
+        }
 
         if (result.created) created++;
         else skipped++;
@@ -1229,9 +1345,10 @@ function initOpeningHpp_(ctx) {
           kodeSku: kodeSku,
           statusStok: entry.status,
           qty: entry.qty,
-          hargaHpp: entry.price,
+          hargaHpp: price,
           layerKey: layerKey,
-          created: result.created
+          created: result.created,
+          updatedZeroLayer: (!result.created && result.existed && price > 0 && roundHpp_(result.layer && result.layer.Harga_HPP) === roundHpp_(price))
         });
       });
     });
@@ -1242,6 +1359,7 @@ function initOpeningHpp_(ctx) {
       entitas: entitas,
       created: created,
       skipped: skipped,
+      updatedZeroLayers: updatedZeroLayers,
       items: items,
       refreshed: refreshed
     };
