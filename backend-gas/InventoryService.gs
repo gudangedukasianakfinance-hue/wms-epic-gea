@@ -1129,6 +1129,37 @@ function compareStockItems_(a, b) {
 const KARTU_STOK_ALL_MAX_ROWS = 300;
 
 /**
+ * Peta master barang untuk enrichment laporan/kartu stok.
+ * @return {Object<string,{Nama_Barang:string,Kategori:string,Satuan:string}>}
+ */
+function buildMasterBarangMap_() {
+  var map = {};
+  try {
+    var rows = (typeof getMasterData === 'function') ? getMasterData() : [];
+    (rows || []).forEach(function (row) {
+      var sku = normalizeText_(row.Kode_SKU || row.sku || '').toUpperCase();
+      if (!sku) return;
+      map[sku] = {
+        Nama_Barang: normalizeText_(row.Nama_Barang || row.namaBarang || ''),
+        Kategori: normalizeText_(row.Kategori || row.kategori || ''),
+        Satuan: normalizeText_(row.Satuan || row.satuan || '')
+      };
+    });
+  } catch (error) {
+    map = {};
+  }
+  return map;
+}
+
+function normalizeDateOnlyString_(value) {
+  var raw = normalizeText_(value);
+  if (!raw) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  var parsed = parseDateOnly_(raw);
+  return parsed || raw;
+}
+
+/**
  * Riwayat Kartu_Stok, opsional difilter berdasarkan kodeSku. Setiap baris
  * diperkaya dengan nama outlet/supplier/keterangan transfer serta nomor dokumen.
  *
@@ -1235,6 +1266,8 @@ function getStockCard(ctx) {
 
   const lookup = buildKartuStokLookup_(spreadsheet, requiredTypes);
 
+  const masterMap = buildMasterBarangMap_();
+
   const items = selected.map(function (row) {
     const balance = balances[kartuStokBalanceKey_(row)];
     const source = balance
@@ -1247,6 +1280,15 @@ function getStockCard(ctx) {
     // Normalisasi tampilan agar data historis campuran tetap seragam di UI.
     item.Tanggal = normalizeKartuStokTanggal_(item.Tanggal, '');
     if (row.virtual) item.isVirtual = true;
+
+    var sku = normalizeText_(item.Kode_SKU).toUpperCase();
+    var master = masterMap[sku] || null;
+    item.Nama_Barang = normalizeText_(item.Nama_Barang) || (master ? master.Nama_Barang : '') || '';
+    item.Tujuan = normalizeText_(item.Tujuan) || normalizeText_(item.namaOutlet) || normalizeText_(item.Keterangan) || normalizeText_(item.noDokumen) || normalizeText_(item.Referensi_ID) || '';
+    // Keterangan tambahan (dokumen/keterangan sumber) untuk audit; jangan timpa Tujuan.
+    item.Keterangan = normalizeText_(item.Keterangan) || normalizeText_(item.noDokumen) || '';
+    item.namaOutlet = normalizeText_(item.namaOutlet) || item.Tujuan;
+    item.noDokumen = normalizeText_(item.noDokumen) || normalizeText_(item.Referensi_ID);
     return item;
   });
 
@@ -2014,6 +2056,7 @@ function reportPersediaan_(ctx, warehouse, dari, sampai, kodeSku) {
   const canViewValue = typeof canAccessHppFinance === 'function' && canAccessHppFinance(ctx && ctx.session && ctx.session.role);
   const sku = normalizeText_(kodeSku).toUpperCase();
   let hppBySku = {};
+  const masterMap = buildMasterBarangMap_();
 
   if (canViewValue && typeof HppService !== 'undefined' && HppService && typeof HppService.list === 'function') {
     try {
@@ -2031,23 +2074,28 @@ function reportPersediaan_(ctx, warehouse, dari, sampai, kodeSku) {
     return !sku || sku === 'ALL' || normalizeText_(item.Kode_SKU).toUpperCase() === sku;
   }).map(function (item) {
     const key = normalizeText_(item.Kode_SKU).toUpperCase();
+    const master = masterMap[key] || null;
     const hpp = hppBySku[key] || null;
     const stokAktif = toNumber_(item.Stok_Aktif);
     const stokKarantina = toNumber_(item.Stok_Karantina);
-    const hargaHpp = canViewValue ? toNumber_(hpp ? (hpp.Harga_HPP_Aktif != null ? hpp.Harga_HPP_Aktif : hpp.hargaHppAktif) : 0) : null;
-    const nilaiAktif = canViewValue ? roundHpp_(stokAktif * toNumber_(hargaHpp)) : null;
-    const nilaiKarantina = canViewValue ? roundHpp_(stokKarantina * toNumber_(hargaHpp)) : null;
-    const totalNilai = canViewValue ? roundHpp_(toNumber_(nilaiAktif) + toNumber_(nilaiKarantina)) : null;
+    const qtyLayer = hpp ? (toNumber_(hpp.Qty_Layer_Aktif) + toNumber_(hpp.Qty_Layer_Karantina)) : 0;
+    const hasLayer = !!hpp && (qtyLayer > 0 || normalizeText_(hpp.Status).toUpperCase() !== 'BELUM_ADA_LAYER');
+    const hargaHppNum = toNumber_(hpp ? (hpp.Harga_HPP_Aktif != null ? hpp.Harga_HPP_Aktif : hpp.hargaHppAktif) : 0);
+    const shouldNullValue = !hasLayer && hargaHppNum === 0;
 
     const row = Object.assign({}, item, {
-      Qty_Layer: hpp ? toNumber_(hpp.Qty_Layer_Aktif) + toNumber_(hpp.Qty_Layer_Karantina) : stokAktif + stokKarantina
+      Nama_Barang: normalizeText_(item.Nama_Barang) || (master ? master.Nama_Barang : '') || '',
+      Kategori: normalizeText_(item.Kategori || item.Category) || (master ? master.Kategori : '') || '',
+      Satuan: normalizeText_(item.Satuan || item.Unit) || (master ? master.Satuan : '') || '',
+      Total_Qty: stokAktif + stokKarantina,
+      Qty_Layer: hpp ? qtyLayer : (stokAktif + stokKarantina)
     });
 
     if (canViewValue) {
-      row.Harga_HPP = toNumber_(hargaHpp);
-      row.Nilai_Aktif = nilaiAktif;
-      row.Nilai_Karantina = nilaiKarantina;
-      row.Total_Nilai_Persediaan = totalNilai;
+      row.Harga_HPP = shouldNullValue ? null : hargaHppNum;
+      row.Nilai_Aktif = shouldNullValue ? null : roundHpp_(stokAktif * hargaHppNum);
+      row.Nilai_Karantina = shouldNullValue ? null : roundHpp_(stokKarantina * hargaHppNum);
+      row.Total_Nilai_Persediaan = shouldNullValue ? null : roundHpp_(toNumber_(row.Nilai_Aktif) + toNumber_(row.Nilai_Karantina));
       row.Status_HPP = hpp ? (hpp.Status || '') : 'BELUM_ADA_LAYER';
     }
 
@@ -2096,16 +2144,80 @@ function getReportData(ctx) {
       throw createAppError(403, 'Laporan SO hanya untuk Supervisor / Finance.');
     }
     const soRecords = getRequiredSheetRecords_(getMasterSpreadsheet_(), CONFIG.TABS.REKAP_SO_MASTER);
-    const items = (soRecords.rows || []).map(function (row) { return row.record; }).filter(function (record) {
-      if (normalizeWarehouseCode_(record.Entitas || record.Gudang) !== warehouse) return false;
-      if (kodeSku && kodeSku !== 'ALL' && normalizeText_(record.Kode_SKU).toUpperCase() !== kodeSku.toUpperCase()) return false;
-      if (!dari && !sampai) return true;
-      const dateOnly = parseDateOnly_(record.Tanggal_Mulai || record.Tanggal_SO || record.Last_Updated || record.Last_Updated_At);
-      if (!dateOnly) return false;
-      if (isValidIsoDate_(dari) && dateOnly < dari) return false;
-      if (isValidIsoDate_(sampai) && dateOnly > sampai) return false;
-      return true;
+    const masterMap = buildMasterBarangMap_();
+    const skuFilter = (kodeSku && kodeSku !== 'ALL') ? normalizeText_(kodeSku).toUpperCase() : '';
+    const items = [];
+
+    (soRecords.rows || []).forEach(function (row) {
+      const record = row.record || {};
+      if (normalizeWarehouseCode_(record.Entitas || record.Gudang) !== warehouse) return;
+
+      const dateOnly = parseDateOnly_(record.Tanggal_Mulai || record.Tanggal_SO || record.Last_Updated || record.Last_Updated_At) || '';
+      if (isValidIsoDate_(dari) && (!dateOnly || dateOnly < dari)) return;
+      if (isValidIsoDate_(sampai) && (!dateOnly || dateOnly > sampai)) return;
+
+      const base = {
+        ID_SO: normalizeText_(record.ID_Sesi || record.ID_SO || ''),
+        Tanggal_SO: normalizeDateOnlyString_(record.Tanggal_Mulai || record.Tanggal_SO || record.Tanggal || ''),
+        Status: normalizeText_(record.Status_Sesi || record.Status_SO || record.Status || ''),
+        PIC: normalizeText_(record.PIC || record.Created_By || record.CreatedBy || ''),
+        Approved_By: normalizeText_(record.Approved_By || record.Disetujui_Oleh || record.Updated_By || record.PIC || '')
+      };
+
+      var details = [];
+      var rawDetail = record.Detail_JSON || record.DetailJson || record.detail_json || '';
+      if (rawDetail) {
+        try {
+          var parsed = typeof rawDetail === 'string' ? JSON.parse(rawDetail) : rawDetail;
+          if (Array.isArray(parsed)) details = parsed;
+          else if (parsed && Array.isArray(parsed.items)) details = parsed.items;
+          else if (parsed && Array.isArray(parsed.details)) details = parsed.details;
+        } catch (e) { details = []; }
+      }
+
+      if (details.length) {
+        details.forEach(function (d) {
+          var detail = d || {};
+          var sku = normalizeText_(detail.Kode_SKU || detail.sku || detail.kodeSku || detail.SKU || '').toUpperCase();
+          if (skuFilter && sku !== skuFilter) return;
+          var master = masterMap[sku] || null;
+          var stokSistem = toNumber_(detail.Stok_Sistem != null ? detail.Stok_Sistem : (detail.stokSistem != null ? detail.stokSistem : (detail.systemQty != null ? detail.systemQty : detail.qtySistem)));
+          var stokFisik = toNumber_(detail.Stok_Fisik != null ? detail.Stok_Fisik : (detail.stokFisik != null ? detail.stokFisik : (detail.physicalQty != null ? detail.physicalQty : detail.qtyFisik)));
+          var selisih = (detail.Selisih != null || detail.selisih != null) ? toNumber_(detail.Selisih != null ? detail.Selisih : detail.selisih) : (stokFisik - stokSistem);
+          items.push({
+            ID_SO: base.ID_SO,
+            Tanggal_SO: base.Tanggal_SO,
+            Kode_SKU: sku,
+            Nama_Barang: normalizeText_(detail.Nama_Barang || detail.namaBarang || (master ? master.Nama_Barang : '') || ''),
+            Stok_Sistem: stokSistem,
+            Stok_Fisik: stokFisik,
+            Selisih: selisih,
+            Status: normalizeText_(detail.Status || detail.status || base.Status || ''),
+            PIC: base.PIC,
+            Approved_By: base.Approved_By
+          });
+        });
+      } else {
+        // Fallback: ringkasan sesi bila Detail_JSON kosong
+        var sku = normalizeText_(record.Kode_SKU || '').toUpperCase();
+        if (skuFilter && sku && sku !== skuFilter) return;
+        if (skuFilter && !sku) return;
+        var master = masterMap[sku] || null;
+        items.push({
+          ID_SO: base.ID_SO,
+          Tanggal_SO: base.Tanggal_SO,
+          Kode_SKU: sku,
+          Nama_Barang: normalizeText_(record.Nama_Barang || (master ? master.Nama_Barang : '') || ''),
+          Stok_Sistem: toNumber_(record.Total_Item || record.Stok_Sistem || 0),
+          Stok_Fisik: toNumber_(record.Stok_Fisik || 0),
+          Selisih: toNumber_(record.Selisih != null ? record.Selisih : (toNumber_(record.Total_Selisih_Plus) - toNumber_(record.Total_Selisih_Minus))),
+          Status: base.Status,
+          PIC: base.PIC,
+          Approved_By: base.Approved_By
+        });
+      }
     });
+
     return { entitas: warehouse, jenis: 'so', dari: dari, sampai: sampai, kodeSku: kodeSku, items: items, total: items.length };
   }
 
@@ -2120,15 +2232,86 @@ function getReportData(ctx) {
   if (jenis === 'penerimaan') {
     const spreadsheet = getWarehouseSpreadsheet_(warehouse);
     const records = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.INBOUND_LOG);
-    const items = filterRowsByDateSku_(records.rows, ['Tanggal'], dari, sampai, kodeSku).map(function (row) { return row.record; });
-    return { entitas: warehouse, jenis: 'penerimaan', dari: dari, sampai: sampai, kodeSku: kodeSku, items: items, total: items.length };
+    const masterMap = buildMasterBarangMap_();
+    const canViewValue = typeof canAccessHppFinance === 'function' && canAccessHppFinance(role);
+    var hppLayerByRefSku = {};
+    if (canViewValue) {
+      try {
+        var layerRecords = readSheetRecords_(spreadsheet, CONFIG.TABS.HPP_LAYER);
+        (layerRecords.rows || []).forEach(function (row) {
+          var rec = row.record || {};
+          var ref = normalizeText_(rec.Referensi_ID || rec.ID_Inbound || '').toUpperCase();
+          var sku = normalizeText_(rec.Kode_SKU || '').toUpperCase();
+          if (!ref || !sku) return;
+          hppLayerByRefSku[ref + '|' + sku] = rec;
+        });
+      } catch (e) { hppLayerByRefSku = {}; }
+    }
+    const items = filterRowsByDateSku_(records.rows, ['Tanggal'], dari, sampai, kodeSku).map(function (row) {
+      var rec = Object.assign({}, row.record);
+      var sku = normalizeText_(rec.Kode_SKU).toUpperCase();
+      var master = masterMap[sku] || null;
+      rec.Nama_Barang = normalizeText_(rec.Nama_Barang) || (master ? master.Nama_Barang : '') || '';
+      rec.Tanggal = normalizeDateOnlyString_(rec.Tanggal);
+      rec.No_PO_SJ = normalizeText_(rec.No_PO_SJ || rec.No_PO || rec.No_SJ || '');
+      if (canViewValue) {
+        var layer = hppLayerByRefSku[(normalizeText_(rec.ID_Inbound).toUpperCase() + '|' + sku)] || null;
+        var qty = toNumber_(rec.Qty_RCV != null ? rec.Qty_RCV : rec.Qty_Terima);
+        var harga = layer ? toNumber_(layer.Harga_Per_Unit || layer.Harga_Satuan || 0) : 0;
+        rec.Harga_Satuan = (layer && harga > 0) ? harga : null;
+        rec.Total_Nilai = (layer && harga > 0) ? roundHpp_(harga * qty) : null;
+      }
+      return rec;
+    });
+    return { entitas: warehouse, jenis: 'penerimaan', dari: dari, sampai: sampai, kodeSku: kodeSku, canViewValue: canViewValue, items: items, total: items.length };
   }
 
   if (jenis === 'barang-keluar') {
     const spreadsheet = getWarehouseSpreadsheet_(warehouse);
     const records = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.OUTBOUND_LOG);
-    const items = filterRowsByDateSku_(records.rows, ['Tanggal_Dispatch', 'Tanggal_Pick', 'Tanggal_Order'], dari, sampai, kodeSku).map(function (row) { return row.record; });
-    return { entitas: warehouse, jenis: 'barang-keluar', dari: dari, sampai: sampai, kodeSku: kodeSku, items: items, total: items.length };
+    const masterMap = buildMasterBarangMap_();
+    const canViewValue = typeof canAccessHppFinance === 'function' && canAccessHppFinance(role);
+    var hppMutasiByRefSku = {};
+    if (canViewValue) {
+      try {
+        var mutasiRecords = readSheetRecords_(spreadsheet, CONFIG.TABS.HPP_MUTASI);
+        (mutasiRecords.rows || []).forEach(function (row) {
+          var rec = row.record || {};
+          var ref = normalizeText_(rec.Referensi_ID || '').toUpperCase();
+          var sku = normalizeText_(rec.Kode_SKU || '').toUpperCase();
+          var tipe = normalizeText_(rec.Tipe_Mutasi || '').toUpperCase();
+          if (!ref || !sku) return;
+          if (tipe && tipe !== 'OUTBOUND' && tipe !== 'TRANSFER_OUT' && tipe !== 'ADJUSTMENT_SO_MINUS') return;
+          var key = ref + '|' + sku;
+          if (!hppMutasiByRefSku[key]) hppMutasiByRefSku[key] = { total: 0, qty: 0 };
+          hppMutasiByRefSku[key].total += Math.abs(toNumber_(rec.Total_Nilai || rec.Nilai || 0));
+          hppMutasiByRefSku[key].qty += Math.abs(toNumber_(rec.Qty || 0));
+        });
+      } catch (e) { hppMutasiByRefSku = {}; }
+    }
+    const items = filterRowsByDateSku_(records.rows, ['Tanggal_Dispatch', 'Tanggal_Pick', 'Tanggal_Order'], dari, sampai, kodeSku).map(function (row) {
+      var rec = Object.assign({}, row.record);
+      var sku = normalizeText_(rec.Kode_SKU).toUpperCase();
+      var master = masterMap[sku] || null;
+      rec.Nama_Barang = normalizeText_(rec.Nama_Barang) || (master ? master.Nama_Barang : '') || '';
+      var tgl = normalizeDateOnlyString_(rec.Tanggal_Dispatch || rec.Tanggal_Pick || rec.Tanggal_Order || rec.Tanggal || '');
+      rec.Tanggal_Dispatch = tgl;
+      rec.Tanggal = tgl;
+      if (canViewValue) {
+        var ref = normalizeText_(rec.ID_Outbound || rec.No_DO || '').toUpperCase();
+        var m = hppMutasiByRefSku[ref + '|' + sku] || null;
+        var qty = toNumber_(rec.Qty || 0);
+        if (m && m.total > 0) {
+          rec.Harga_HPP = m.qty > 0 ? roundHpp_(m.total / m.qty) : null;
+          rec.Total_Nilai = roundHpp_(m.total);
+        } else {
+          rec.Harga_HPP = null;
+          rec.Total_Nilai = null;
+        }
+      }
+      return rec;
+    });
+    return { entitas: warehouse, jenis: 'barang-keluar', dari: dari, sampai: sampai, kodeSku: kodeSku, canViewValue: canViewValue, items: items, total: items.length };
   }
 
   throw createAppError(400, 'Jenis laporan tidak dikenal: ' + (jenis || '-'));

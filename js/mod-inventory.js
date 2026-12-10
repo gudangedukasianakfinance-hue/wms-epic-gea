@@ -631,9 +631,15 @@
 
       var search = kartuSearchText(item);
 
+      var namaBarang = String(item.Nama_Barang || '').trim();
+      if (!namaBarang && WMS.master && typeof WMS.master.find === 'function') {
+        var master = WMS.master.find(item.Kode_SKU);
+        namaBarang = master ? String(master.Nama_Barang || master.namaBarang || '').trim() : '';
+      }
+
       return '<tr data-row data-search="' + ui.esc(search) + '">' +
         '<td class="nowrap muted">' + ui.esc(ui.formatDateTime(item.Tanggal)) + '</td>' +
-        '<td class="nowrap">' + ui.esc(item.Kode_SKU || '-') + '</td>' +
+        '<td class="nowrap">' + ui.cellStack(item.Kode_SKU || '-', namaBarang) + '</td>' +
         '<td>' + ui.cellStack(namaOutlet || '-', subtext) + '</td>' +
         '<td>' + ui.badge(item.Jenis_Transaksi) +
           (item.isVirtual ? ' ' + ui.badge('VIRTUAL') : '') + '</td>' +

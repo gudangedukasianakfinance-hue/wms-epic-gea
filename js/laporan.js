@@ -77,13 +77,16 @@
       reportType: 'so',
       archiveType: 'so',
       kolom: [
-        { field: 'ID_Sesi', header: 'ID Sesi' },
-        { field: 'Tanggal_Mulai', header: 'Tanggal' },
-        { field: 'Status_Sesi', header: 'Status' },
-        { field: 'Total_Item', header: 'Total Item', type: 'number' },
-        { field: 'Total_Selisih_Plus', header: 'Selisih (+)', type: 'number' },
-        { field: 'Total_Selisih_Minus', header: 'Selisih (-)', type: 'number' },
-        { field: 'PIC', header: 'PIC' }
+        { field: 'ID_SO', header: 'ID SO' },
+        { field: 'Tanggal_SO', header: 'Tanggal SO' },
+        { field: 'Kode_SKU', header: 'Kode SKU' },
+        { field: 'Nama_Barang', header: 'Nama Barang' },
+        { field: 'Stok_Sistem', header: 'Stok Sistem', type: 'number' },
+        { field: 'Stok_Fisik', header: 'Stok Fisik', type: 'number' },
+        { field: 'Selisih', header: 'Selisih', type: 'number' },
+        { field: 'Status', header: 'Status' },
+        { field: 'PIC', header: 'PIC' },
+        { field: 'Approved_By', header: 'Approved By' }
       ]
     },
     'kartu-stok': {
@@ -97,7 +100,8 @@
         { field: 'Nama_Barang', header: 'Nama Barang' },
         { field: 'Jenis_Transaksi', header: 'Jenis' },
         { field: 'Referensi_ID', header: 'Referensi' },
-        { field: 'Tujuan', header: 'Tujuan / Keterangan' },
+        { field: 'Tujuan', fallbackFields: ['namaOutlet', 'Keterangan', 'noDokumen'], header: 'Tujuan / Keterangan' },
+        { field: 'Saldo_Awal', header: 'Saldo Awal', type: 'number' },
         { field: 'Qty_Masuk', header: 'Masuk', type: 'number' },
         { field: 'Qty_Keluar', header: 'Keluar', type: 'number' },
         { field: 'Saldo_Akhir', header: 'Saldo Akhir', type: 'number' },
@@ -112,9 +116,12 @@
       kolom: [
         { field: 'Kode_SKU', header: 'Kode SKU' },
         { field: 'Nama_Barang', header: 'Nama Barang' },
+        { field: 'Kategori', header: 'Kategori' },
+        { field: 'Satuan', header: 'Satuan' },
         { field: 'Lokasi_Rak', header: 'Lokasi Rak' },
         { field: 'Stok_Aktif', header: 'Stok Aktif', type: 'number' },
         { field: 'Stok_Karantina', header: 'Stok Karantina', type: 'number' },
+        { field: 'Total_Qty', header: 'Total Qty', type: 'number' },
         { field: 'Harga_HPP', header: 'Harga HPP', type: 'currency', financeOnly: true },
         { field: 'Nilai_Aktif', header: 'Nilai Aktif', type: 'currency', financeOnly: true },
         { field: 'Nilai_Karantina', header: 'Nilai Karantina', type: 'currency', financeOnly: true },
@@ -137,7 +144,8 @@
         { field: 'Qty_RCV', fallbackField: 'Qty_Terima', header: 'Qty Terima', type: 'number' },
         { field: 'Qty_QC_Pass', header: 'QC Pass', type: 'number' },
         { field: 'Qty_Karantina', header: 'Karantina', type: 'number' },
-        { field: 'Status_Inbound', header: 'Status' }
+        { field: 'Status_Inbound', header: 'Status' },
+        { field: 'Total_Nilai', header: 'Total Nilai', type: 'currency', financeOnly: true }
       ]
     },
     'barang-keluar': {
@@ -147,13 +155,14 @@
       archiveType: 'barang-keluar',
       kolom: [
         { field: 'No_DO', header: 'No. DO' },
-        { field: 'Tanggal_Dispatch', fallbackField: 'Tanggal_Pick', header: 'Tanggal' },
+        { field: 'Tanggal_Dispatch', fallbackFields: ['Tanggal_Pick', 'Tanggal_Order', 'Tanggal'], header: 'Tanggal' },
         { field: 'Tujuan_Customer', header: 'Tujuan' },
         { field: 'Kode_SKU', header: 'Kode SKU' },
         { field: 'Nama_Barang', header: 'Nama Barang' },
         { field: 'Qty', header: 'Qty', type: 'number' },
         { field: 'Status_Kirim', header: 'Status Kirim' },
-        { field: 'Status_OTD', header: 'Status OTD' }
+        { field: 'Status_OTD', header: 'Status OTD' },
+        { field: 'Total_Nilai', header: 'Total Nilai', type: 'currency', financeOnly: true }
       ]
     }
   };
@@ -987,8 +996,17 @@
 
     var value = item[column.field];
 
-    if ((value === undefined || value === null || value === '') && column.fallbackField) {
-      value = item[column.fallbackField];
+    if (value === undefined || value === null || value === '') {
+      var fallbacks = [];
+      if (column.fallbackField) fallbacks.push(column.fallbackField);
+      if (Array.isArray(column.fallbackFields)) fallbacks = fallbacks.concat(column.fallbackFields);
+      for (var i = 0; i < fallbacks.length; i++) {
+        var fb = item[fallbacks[i]];
+        if (fb !== undefined && fb !== null && fb !== '') {
+          value = fb;
+          break;
+        }
+      }
     }
 
     return value;
@@ -1029,6 +1047,9 @@
         return '<tr>' + columns.map(function (column) {
           var raw = columnValue(item, column);
           var display = formatDisplayValue(column, raw);
+          if (column && column.field === 'Jenis_Transaksi' && item && item.isVirtual) {
+            display = (display && display !== '—' ? display : 'MUTASI') + ' [VIRTUAL]';
+          }
           return '<td>' + escapeHtml(display) + '</td>';
         }).join('') + '</tr>';
       }).join('');
@@ -1286,6 +1307,10 @@
    */
   function rawValueForExport(column, item) {
     var raw = columnValue(item, column);
+    if (column && column.field === 'Jenis_Transaksi' && item && item.isVirtual) {
+      var base = (raw === undefined || raw === null || raw === '') ? 'MUTASI' : String(raw);
+      return base + ' [VIRTUAL]';
+    }
     if (raw === undefined || raw === null || raw === '') return '';
     if (column && (column.type === 'currency' || column.type === 'number')) {
       var n = toNumber(raw);
