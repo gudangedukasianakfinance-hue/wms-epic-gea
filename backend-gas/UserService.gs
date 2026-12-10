@@ -16,7 +16,7 @@ const USER_CONFIG = {
   USERNAME_MAX_LENGTH: 50,
   NAMA_MAX_LENGTH: 100,
   PIN_HASH_PATTERN: /^[a-fA-F0-9]{64}$/,
-  ROLES: ['STAFF', 'SUPERVISOR', 'SPV', 'HOD', 'FINANCE'],
+  ROLES: ['STAFF', 'SUPERVISOR', 'HOD', 'FINANCE'],
   WAREHOUSE_ACCESS: ['EPIC', 'GEA', 'ALL'],
   STATUSES: ['AKTIF', 'NONAKTIF']
 };
@@ -255,7 +255,7 @@ function toPublicUser_(record) {
     ID_User: normalizeText_(source.ID_User),
     Username: normalizeText_(source.Username),
     Nama_Lengkap: normalizeText_(source.Nama_Lengkap),
-    Role: normalizeText_(source.Role),
+    Role: normalizeUserRole_(source.Role),
     Akses_Gudang: normalizeText_(source.Akses_Gudang),
     Status_Aktif: normalizeText_(source.Status_Aktif),
     Last_Login: normalizeText_(source.Last_Login)
@@ -363,15 +363,27 @@ function validatePinHash_(value) {
 }
 
 /**
+ * Normalisasi role kanonik.
+ * Kompatibilitas data lama: SPV dibaca sebagai SUPERVISOR.
  * @param {*} value Role mentah.
- * @return {string} Role tervalidasi (STAFF/SUPERVISOR).
+ * @return {string} Role kanonik.
+ */
+function normalizeUserRole_(value) {
+  const role = normalizeText_(value).toUpperCase();
+  if (role === 'SPV') return 'SUPERVISOR';
+  return role;
+}
+
+/**
+ * @param {*} value Role mentah.
+ * @return {string} Role tervalidasi.
  * @throws {Error} AppError 400 jika role tidak dikenal.
  */
 function validateRole_(value) {
-  const role = normalizeText_(value).toUpperCase();
+  const role = normalizeUserRole_(value);
 
   if (USER_CONFIG.ROLES.indexOf(role) === -1) {
-    throw createAppError(400, 'Role harus STAFF, SUPERVISOR, SPV, HOD, atau FINANCE.');
+    throw createAppError(400, 'Role harus STAFF, SUPERVISOR, HOD, atau FINANCE.');
   }
 
   return role;

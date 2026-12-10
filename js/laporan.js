@@ -36,7 +36,7 @@
 
   // FINANCE boleh membuka Pusat Laporan (lihat whitelist laporan.html), tetapi
   // pengaturan tanda tangan/arsip tetap khusus role operasional.
-  var ROLE_DITERIMA = ['STAFF', 'SUPERVISOR', 'SPV', 'HOD'];
+  var ROLE_DITERIMA = ['STAFF', 'SUPERVISOR', 'HOD'];
 
   var state = {
     root: null,
@@ -326,7 +326,7 @@
     var value = String(role || '').toUpperCase();
     var map = {
       SUPERVISOR: 'Supervisor',
-      SPV: 'SPV',
+      SPV: 'Supervisor',
       HOD: 'HOD',
       FINANCE: 'Staff Finance',
       ADMIN: 'Admin',
@@ -627,7 +627,7 @@
   }
 
   /**
-   * Laporan SO / valuasi finance hanya untuk SUPERVISOR/SPV/HOD/FINANCE.
+   * Laporan SO / valuasi finance hanya untuk SUPERVISOR/HOD/FINANCE.
    */
   function canViewBaso() {
     return canAccessHppFinance();
@@ -2077,7 +2077,7 @@
   WMS.laporan.bukaPengaturanTTD = function () {
     if (!canManageArchive()) {
       if (global.alert) {
-        global.alert('Hanya untuk role STAFF, SUPERVISOR, SPV, atau HOD.');
+        global.alert('Hanya untuk role STAFF, SUPERVISOR, atau HOD.');
       }
       return;
     }
@@ -2294,7 +2294,7 @@
 
   WMS.laporan.bukaHppModal = function () {
     if (!canAccessHppFinance()) {
-      toast('Hanya SUPERVISOR/SPV/HOD/FINANCE yang dapat mengakses Master HPP.', 'warning');
+      toast('Hanya SUPERVISOR/HOD/FINANCE yang dapat mengakses Master HPP.', 'warning');
       return;
     }
     var modal = byId('laporan-hpp-modal');

@@ -123,7 +123,7 @@ function loadLaporan(options) {
     auth: {
       getSession: function () { return { token: 'tok', warehouse: 'EPIC', user: { role: role, aksesGudang: aksesGudang, username: 'tester' } }; },
       getSessionData: function () { return { token: 'tok', warehouse: 'EPIC', user: { role: role, aksesGudang: aksesGudang, username: 'tester' } }; },
-      canAccessHppFinance: function () { return ['SUPERVISOR', 'SPV', 'HOD', 'FINANCE'].indexOf(role) !== -1; }
+      canAccessHppFinance: function () { return ['SUPERVISOR', 'HOD', 'FINANCE'].indexOf(role) !== -1; }
     },
     api: {
       request: function (action, params) {
@@ -131,7 +131,7 @@ function loadLaporan(options) {
         if (action === 'REPORT_DATA') {
           return Promise.resolve({
             items: [{ Kode_SKU: 'SKU-1', Nama_Barang: 'Barang A', Lokasi_Rak: 'A1', Saldo_Awal: 8, Nilai_Saldo_Awal: 12000, Masuk: 5, Nilai_Masuk: 7500, Keluar: 1, Nilai_Keluar: 1500, Saldo_Akhir: 12, Nilai_Saldo_Akhir: 18000, Harga_HPP: 1500 }],
-            canViewValue: ['SUPERVISOR', 'SPV', 'HOD', 'FINANCE'].indexOf(role) !== -1,
+            canViewValue: ['SUPERVISOR', 'HOD', 'FINANCE'].indexOf(role) !== -1,
             summary: { totalSaldoAwal: 8, totalMasuk: 5, totalKeluar: 1, totalSaldoAkhir: 12, totalNilaiSaldoAwal: 12000, totalNilaiMasuk: 7500, totalNilaiKeluar: 1500, totalNilaiSaldoAkhir: 18000, totalNilaiPersediaan: 18000 }
           });
         }

@@ -10,7 +10,7 @@
 
 const CONFIG = {
   TIMEZONE: 'Asia/Makassar',
-  ROLES: ['STAFF', 'SUPERVISOR', 'SPV', 'HOD', 'FINANCE'],
+  ROLES: ['STAFF', 'SUPERVISOR', 'HOD', 'FINANCE'],
 
   WAREHOUSES: {
     EPIC: {

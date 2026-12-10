@@ -58,7 +58,7 @@ test('Inbound putaway membuat layer FIFO AKTIF/KARANTINA dan resolve harga dari 
     'Persen_DP', 'Durasi_Hari', 'Status_Pengajuan', 'Diajukan_Oleh', 'Approved_By'
   ], [
     'PJ-001', 'PO-001', 'TANPA_KESEPAKATAN', '2026-12-09', 'Tes',
-    'A', 'SPV', '-', '-',
+    'A', 'SUPERVISOR', '-', '-',
     'SKU-A', 'Barang A', 10, 15000, 150000,
     0, 0, 'APPROVED', 'staff', 'spv'
   ]]);

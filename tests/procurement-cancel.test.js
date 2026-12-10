@@ -101,7 +101,7 @@ test('PROCUREMENT_CANCEL: role STAFF ditolak (403)', function () {
     env.harness.run('cancelProcurement')(ctx({ session: { namaLengkap: 'Staff A', role: 'STAFF' } }));
   }, function (err) {
     assert.equal(err.code, 403);
-    assert.match(String(err.message), /HOD atau SPV/);
+    assert.match(String(err.message), /HOD atau SUPERVISOR/);
     return true;
   });
 });
@@ -193,19 +193,19 @@ test('HOD dapat membatalkan PENDING_APPROVAL: pengajuan CANCELLED, inbound pendi
   assert.equal(JSON.stringify(env.spreadsheet.getSheetByName('Kartu_Stok').rows), kartuBefore);
 });
 
-test('SPV dapat membatalkan APPROVED bila inbound terkait masih pending', function () {
+test('SUPERVISOR dapat membatalkan APPROVED bila inbound terkait masih pending', function () {
   const env = setup({
     pengajuanRows: [pengajuanRow({ status: 'APPROVED', approvedBy: 'Spv Lama' })],
     inboundRows: [inboundRow({ status: 'PENDING_PUTAWAY' })]
   });
 
   const result = env.harness.run('cancelProcurement')(ctx({
-    session: { namaLengkap: 'Pak SPV', role: 'SPV' },
+    session: { namaLengkap: 'Pak Supervisor', role: 'SUPERVISOR' },
     payload: { noSurat: '001/GEA-SMD/PO/I/2026', alasan: 'Perubahan rencana' }
   }));
 
   assert.equal(result.statusPengajuan, 'CANCELLED');
-  assert.equal(result.cancelledBy, 'Pak SPV');
+  assert.equal(result.cancelledBy, 'Pak Supervisor');
   assert.equal(result.inboundCancelledCount, 1);
 
   const pengajuan = env.spreadsheet.getSheetByName('Pengajuan_Order').rows[1];
@@ -241,7 +241,7 @@ test('Pembatalan ditolak bila inbound terkait sudah PUTAWAY_COMPLETED', function
   });
 
   assert.throws(function () {
-    env.harness.run('cancelProcurement')(ctx({ session: { namaLengkap: 'Pak SPV', role: 'SPV' } }));
+    env.harness.run('cancelProcurement')(ctx({ session: { namaLengkap: 'Pak Supervisor', role: 'SUPERVISOR' } }));
   }, function (err) {
     assert.equal(err.code, 409);
     assert.match(String(err.message), /PUTAWAY_COMPLETED/);

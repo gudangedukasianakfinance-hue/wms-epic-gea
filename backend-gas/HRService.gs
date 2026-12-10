@@ -11,7 +11,7 @@
  * - Jika outlet mencapai 100%, tampilkan 100% saja, jangan hitung transaksi selanjutnya.
  *
  * Dashboard baca saja tersedia tanpa token untuk akses langsung tim HR.
- * Perubahan watchlist memerlukan sesi SUPERVISOR/SPV/HOD. Payload dashboard
+ * Perubahan watchlist memerlukan sesi SUPERVISOR/HOD. Payload dashboard
  * hanya berisi identitas outlet, target opening, status biner, dan tanggal
  * kirim pertama; rincian barang dan kredensial tidak pernah dikirim.
  *

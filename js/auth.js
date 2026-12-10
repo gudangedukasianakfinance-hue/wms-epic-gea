@@ -100,10 +100,16 @@
     return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
   }
 
+  function normalizeRole(value) {
+    var role = String(value || '').trim().toUpperCase();
+    if (role === 'SPV') return 'SUPERVISOR'; // kompatibilitas data lama
+    return role;
+  }
+
   function roleLabel(role) {
     var value = String(role || '').toUpperCase();
     if (value === 'SUPERVISOR') return 'Supervisor';
-    if (value === 'SPV') return 'SPV';
+    if (value === 'SPV') return 'Supervisor';
     if (value === 'HOD') return 'Head of Department';
     if (value === 'FINANCE') return 'Staff Finance';
     if (value === 'STAFF') return 'Staff';
@@ -116,17 +122,17 @@
   }
 
   /**
-   * Monitoring SO/HR untuk role supervisor setara: SUPERVISOR, SPV, dan HOD.
+   * Monitoring SO/HR untuk role supervisor: SUPERVISOR dan HOD (SPV lama dinormalisasi).
    * STAFF tidak termasuk.
    *
    * @param {string} [role] Role opsional; default dari sesi aktif.
-   * @return {boolean} True untuk SUPERVISOR/SPV/HOD.
+   * @return {boolean} True untuk SUPERVISOR/HOD.
    */
   function isMonitoringViewer(role) {
     var value = String(
       role || (session && session.user && session.user.role) || ''
     ).toUpperCase();
-    return value === 'SUPERVISOR' || value === 'SPV' || value === 'HOD';
+    var v = normalizeRole(value); return v === 'SUPERVISOR' || v === 'HOD';
   }
 
   /**
@@ -134,13 +140,13 @@
    * FINANCE bukan supervisor gudang, tetapi boleh membaca laporan keuangan.
    *
    * @param {string} [role] Role opsional; default dari sesi aktif.
-   * @return {boolean} True untuk SUPERVISOR/SPV/HOD/FINANCE.
+   * @return {boolean} True untuk SUPERVISOR/HOD/FINANCE.
    */
   function canAccessHppFinance(role) {
     var value = String(
       role || (session && session.user && session.user.role) || ''
     ).toUpperCase();
-    return value === 'SUPERVISOR' || value === 'SPV' || value === 'HOD' || value === 'FINANCE';
+    var v2 = normalizeRole(value); return v2 === 'SUPERVISOR' || v2 === 'HOD' || v2 === 'FINANCE';
   }
 
   function roleAllowedByList(role, list) {
@@ -183,7 +189,7 @@
     });
 
     // Allowlist role eksplisit: dipakai menu yang tidak boleh memakai
-    // perbandingan rank (mis. Monitoring SO/HR hanya SPV & HOD).
+    // perbandingan rank (mis. Monitoring SO/HR hanya SUPERVISOR & HOD).
     document.querySelectorAll('[data-allowed-roles]').forEach(function (el) {
       var allowed = roleAllowedByList(role, el.getAttribute('data-allowed-roles'));
       el.hidden = !allowed;
@@ -463,10 +469,11 @@
     getSession: function () { return session; },
     getRole: function () { return (session && session.user && session.user.role) || null; },
     isSupervisor: function () { return String((session && session.user && session.user.role) || '').toUpperCase() === 'SUPERVISOR'; },
+    normalizeRole: normalizeRole,
     isMonitoringViewer: isMonitoringViewer,
     canAccessHppFinance: canAccessHppFinance,
     isFinance: function () { return String((session && session.user && session.user.role) || '').toUpperCase() === 'FINANCE'; },
-    isSoApprover: function () { var role = String((session && session.user && session.user.role) || '').toUpperCase(); return role === 'SUPERVISOR' || role === 'SPV' || role === 'HOD'; },
+    isSoApprover: function () { var role = normalizeRole((session && session.user && session.user.role) || ''); return role === 'SUPERVISOR' || role === 'HOD'; },
     canAccessWarehouse: function (code) {
       if (!session) return false;
       var access = String((session.user && session.user.aksesGudang) || '').toUpperCase();

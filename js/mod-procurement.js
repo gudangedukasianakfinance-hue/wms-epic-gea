@@ -113,7 +113,8 @@
   function canApproveProcurement() {
     if (isSupervisor()) return true;
     var role = String(WMS.auth && typeof WMS.auth.getRole === 'function' ? WMS.auth.getRole() : '').toUpperCase();
-    return role === 'HOD' || role === 'SPV' || role === 'SUPERVISOR';
+    if (role === 'SPV') role = 'SUPERVISOR';
+    return role === 'HOD' || role === 'SUPERVISOR';
   }
 
   function canCancelProcurement() {

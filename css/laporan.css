@@ -615,3 +615,20 @@
   color: #92400e;
   border: 1px solid #fde68a;
 }
+
+
+/* Banner actions (HPP button top-right) */
+.laporan-entity-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.laporan-entity-banner__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.laporan-entity-banner__actions .laporan-hpp-btn[style*="display: none"] { display: none !important; }

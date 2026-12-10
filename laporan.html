@@ -50,7 +50,10 @@
                 <p class="laporan-entity-banner__eyebrow">Pusat Laporan</p>
                 <h2 class="laporan-entity-banner__title" id="laporan-entity-title">ENTITAS: CV EPIC</h2>
               </div>
-            </div>
+              <div class="laporan-entity-banner__actions">
+          <button type="button" class="btn btn-outline laporan-hpp-btn" id="laporan-hpp-open-btn" onclick="WMS.laporan.bukaHppModal()" style="display:none"><span style="font-size: 11px;">Kelola Master HPP</span></button>
+        </div>
+      </div>
           </div>
           <div class="laporan-menu__head">
             <h2 class="laporan-menu__title">Pilih Menu Laporan</h2>
@@ -88,7 +91,7 @@
             <p id="laporan-periode-status" class="muted" style="margin:8px 0 0;font-size:12px;display:none;" aria-live="polite"></p>
             <div class="laporan-filter__actions"><button type="button" class="laporan-filter__btn laporan-filter__btn--primary" id="laporan-preview-btn" aria-busy="false" onclick="WMS.laporan.tampilkanLaporan()"><span class="spinner" id="laporan-preview-spinner" aria-hidden="true" hidden></span>Tampilkan Laporan</button></div>
           </div></div>
-          <div class="laporan-ctrl__section no-print" style="border-top: 1px solid var(--border); padding-top: 20px; margin-top: 20px;"><button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" style="margin-right: 8px;" onclick="WMS.laporan.cetak()">Cetak / Simpan PDF</button><button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" style="margin-right: 8px;" onclick="WMS.laporan.bukaPengaturanTTD()"><span style="font-size: 11px;">Pengaturan TTD</span></button><button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" id="laporan-hpp-open-btn" onclick="WMS.laporan.bukaHppModal()" style="display:none;"><span style="font-size: 11px;">Kelola Master HPP</span></button></div>
+          <div class="laporan-ctrl__section no-print" style="border-top: 1px solid var(--border); padding-top: 20px; margin-top: 20px;"><button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" style="margin-right: 8px;" onclick="WMS.laporan.cetak()">Cetak / Simpan PDF</button><button type="button" class="laporan-filter__btn laporan-filter__btn--ghost" style="margin-right: 8px;" onclick="WMS.laporan.bukaPengaturanTTD()"><span style="font-size: 11px;">Pengaturan TTD</span></button></div>
           <input type="hidden" id="laporan-entitas" value="EPIC"><input type="hidden" id="laporan-entity-code" value="EPIC"><span id="laporan-periode-badge" style="display:none;"></span><span id="laporan-api-status" style="display:none;"></span><span id="laporan-api-status-label" style="display:none;"></span><a id="laporan-login-link" style="display:none;"></a>
         </section>
 
@@ -209,10 +212,10 @@
       </div>
       <div class="modal__body" style="max-height: 400px; overflow-y: auto;">
         <div style="margin-bottom: 20px;">
-          <h3 style="font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 8px; color: var(--text-soft);">Pengaju (SPV)</h3>
+          <h3 style="font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 8px; color: var(--text-soft);">Pengaju (Supervisor)</h3>
           <div style="display: grid; grid-template-columns: 120px 1fr; gap: 8px; margin-bottom: 12px;">
             <span>Nama</span>
-            <input type="text" class="laporan-filter__input" id="ttd-pengaju-nama" placeholder="Nama SPV">
+            <input type="text" class="laporan-filter__input" id="ttd-pengaju-nama" placeholder="Nama Supervisor">
             <span>Jabatan</span>
             <input type="text" class="laporan-filter__input" id="ttd-pengaju-jabatan" value="Warehouse Supervisor" readonly>
           </div>
@@ -293,8 +296,8 @@
       }
       var userRole = rawRole.toString().trim().toUpperCase();
       
-      // Role whitelist diselaraskan dengan backend: STAFF, SUPERVISOR, SPV, HOD, FINANCE.
-      var rolesDiterima = ['STAFF', 'SUPERVISOR', 'SPV', 'HOD', 'FINANCE'];
+      // Role whitelist diselaraskan dengan backend: STAFF, SUPERVISOR, HOD, FINANCE.
+      var rolesDiterima = ['STAFF', 'SUPERVISOR', 'HOD', 'FINANCE'];
       var bolehAkses = rolesDiterima.indexOf(userRole) >= 0;
       
       if (!bolehAkses) {
@@ -305,7 +308,7 @@
         document.getElementById('laporan-session-alert').className = '';
         document.getElementById('laporan-session-alert').removeAttribute('class'); // sr-only removed
         // Show message
-        alert('Halaman ini memerlukan akses STAFF, SUPERVISOR, SPV, HOD, atau FINANCE. Anda akan dialihkan ke halaman utama.');
+        alert('Halaman ini memerlukan akses STAFF, SUPERVISOR, HOD, atau FINANCE. Anda akan dialihkan ke halaman utama.');
       } else {
         // Muat data entitas dan inisialisasi
         // Pastikan urutan load: config.js → auth.js → laporan.js sudah benar

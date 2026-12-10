@@ -11,7 +11,8 @@
   }
 
   var role = String(raw && raw.user && raw.user.role || '').toUpperCase();
-  var allowed = ['SUPERVISOR', 'SPV', 'HOD'].indexOf(role) >= 0;
+  if (role === 'SPV') role = 'SUPERVISOR';
+  var allowed = ['SUPERVISOR', 'HOD'].indexOf(role) >= 0;
   function operationalPage() {
     var code = String(raw && raw.warehouse || raw && raw.user && raw.user.aksesGudang || '').toUpperCase();
     return code === 'GEA' ? 'pt-gea.html' : 'cv-epic.html';
@@ -294,7 +295,7 @@
         '<td class="num">' + fmt(x.stokSistem) + '</td><td class="num">' + fmt(x.stokFisik) + '</td>' +
         '<td class="num">' + fmt(x.selisih) + '</td></tr>';
     }).join('') : '<tr><td colspan="7" class="empty">Tidak ada item pada sesi SO ini.</td></tr>';
-    var canDecide = ['SUPERVISOR','SPV','HOD'].indexOf(role) >= 0 && item.Status_Sesi === 'PENDING_APPROVAL';
+    var canDecide = ['SUPERVISOR','HOD'].indexOf(String(role||'').toUpperCase().replace(/^SPV$/, 'SUPERVISOR')) >= 0 && item.Status_Sesi === 'PENDING_APPROVAL';
     $('decision-actions').hidden = !canDecide;
     $('detail-dialog').hidden = false;
   }

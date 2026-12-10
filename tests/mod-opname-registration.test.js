@@ -201,14 +201,14 @@ test('mount approver memanggil renderPagination pasca-hitung saat transaksi beri
   assert.equal(postCalls[postCalls.length - 1].meta.total, 1);
 });
 
-test('mount non-approver menampilkan tampilan terkunci SUPERVISOR / SPV / HOD tanpa memuat data', async function () {
+test('mount non-approver menampilkan tampilan terkunci SUPERVISOR / HOD tanpa memuat data', async function () {
   const loaded = loadOpname({ approver: false });
   const definition = loaded.getRegistered();
   const panel = loaded.panel;
 
   await definition.mount(panel);
 
-  assert.match(panel.innerHTML, /SUPERVISOR \/ SPV \/ HOD/);
+  assert.match(panel.innerHTML, /SUPERVISOR \/ HOD/);
   assert.match(panel.innerHTML, /Akses Terbatas/);
   assert.deepEqual(loaded.apiCalls, [], 'panel terkunci tidak boleh memanggil API');
 });

@@ -1274,7 +1274,7 @@
   }
 
   /**
-   * Menu "Monitoring HR" untuk role supervisor setara: SUPERVISOR, SPV, HOD.
+   * Menu "Monitoring HR" untuk role supervisor: SUPERVISOR, HOD.
    * STAFF tidak boleh melihat tautan ini.
    *
    * @param {string} [role] Role opsional; default dari sesi aktif.
@@ -1285,7 +1285,8 @@
       role || (WMS.auth && typeof WMS.auth.getRole === 'function' ? WMS.auth.getRole() : '') || ''
     ).toUpperCase();
 
-    return value === 'SUPERVISOR' || value === 'SPV' || value === 'HOD';
+    var normalized = value === 'SPV' ? 'SUPERVISOR' : value;
+    return normalized === 'SUPERVISOR' || normalized === 'HOD';
   }
 
   /**

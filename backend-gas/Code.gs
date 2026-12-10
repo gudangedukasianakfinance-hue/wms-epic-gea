@@ -1170,7 +1170,7 @@ registerRoute('PROCUREMENT_GENERATE_PDF_LINK', {
  * ------------------------------------------------------------------------ */
 
 registerRoute('HPP_LOOKUP', {
-  allowedRoles: ['STAFF', 'SUPERVISOR', 'SPV', 'HOD', 'FINANCE'],
+  allowedRoles: ['STAFF', 'SUPERVISOR', 'HOD', 'FINANCE'],
   requireWarehouse: true,
   successMessage: 'HPP SKU berhasil dimuat.',
   handler: function (context) {
@@ -1179,7 +1179,7 @@ registerRoute('HPP_LOOKUP', {
 });
 
 registerRoute('HPP_LIST', {
-  allowedRoles: ['SUPERVISOR', 'SPV', 'HOD', 'FINANCE'],
+  allowedRoles: ['SUPERVISOR', 'HOD', 'FINANCE'],
   requireWarehouse: true,
   successMessage: 'Daftar HPP berhasil dimuat.',
   handler: function (context) {
@@ -1189,7 +1189,7 @@ registerRoute('HPP_LIST', {
 
 registerRoute('HPP_UPSERT', {
   method: 'POST',
-  allowedRoles: ['SUPERVISOR', 'SPV', 'HOD', 'FINANCE'],
+  allowedRoles: ['SUPERVISOR', 'HOD', 'FINANCE'],
   requireWarehouse: true,
   successMessage: 'HPP berhasil disimpan.',
   handler: function (context) {
@@ -1199,7 +1199,7 @@ registerRoute('HPP_UPSERT', {
 
 registerRoute('HPP_INIT_OPENING', {
   method: 'POST',
-  allowedRoles: ['SUPERVISOR', 'SPV', 'HOD', 'FINANCE'],
+  allowedRoles: ['SUPERVISOR', 'HOD', 'FINANCE'],
   requireWarehouse: true,
   successMessage: 'Opening balance HPP berhasil dibuat.',
   handler: function (context) {
@@ -1208,7 +1208,7 @@ registerRoute('HPP_INIT_OPENING', {
 });
 
 registerRoute('HPP_RECONCILE', {
-  allowedRoles: ['SUPERVISOR', 'SPV', 'HOD', 'FINANCE'],
+  allowedRoles: ['SUPERVISOR', 'HOD', 'FINANCE'],
   requireWarehouse: true,
   successMessage: 'Rekonsiliasi HPP berhasil dijalankan.',
   handler: function (context) {

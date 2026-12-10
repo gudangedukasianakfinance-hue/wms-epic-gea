@@ -45,7 +45,7 @@ function loadAuth() {
   };
   sandbox.window = sandbox;
   sandbox.WMS = {
-    config: { SESSION_KEY: 'wms.session.v1', ROLE_RANK: { STAFF: 1, SUPERVISOR: 2, SPV: 2, HOD: 2 } },
+    config: { SESSION_KEY: 'wms.session.v1', ROLE_RANK: { STAFF: 1, SUPERVISOR: 2, HOD: 2 } },
     warehouseCode: 'EPIC',
     warehouses: { EPIC: { page: 'cv-epic.html' }, GEA: { page: 'pt-gea.html' } },
     ui: { toast() {} },
@@ -81,10 +81,10 @@ function loadLaporan() {
   return sandbox.WMS.laporan;
 }
 
-test('WMS.auth.isMonitoringViewer setara untuk SUPERVISOR, SPV, dan HOD', function () {
+test('WMS.auth.isMonitoringViewer setara untuk SUPERVISOR dan HOD (SPV dinormalisasi)', function () {
   const auth = loadAuth();
   assert.equal(auth.isMonitoringViewer('SUPERVISOR'), true);
-  assert.equal(auth.isMonitoringViewer('SPV'), true);
+  assert.equal(auth.isMonitoringViewer('SPV'), true); // kompatibilitas lama
   assert.equal(auth.isMonitoringViewer('HOD'), true);
   assert.equal(auth.isMonitoringViewer('STAFF'), false);
   assert.equal(auth.isMonitoringViewer('supervisor'), true);
@@ -92,10 +92,10 @@ test('WMS.auth.isMonitoringViewer setara untuk SUPERVISOR, SPV, dan HOD', functi
   assert.equal(auth.isMonitoringViewer(''), false);
 });
 
-test('WMS.auth.canAccessHppFinance hanya membuka SUPERVISOR/SPV/HOD/FINANCE', function () {
+test('WMS.auth.canAccessHppFinance hanya membuka SUPERVISOR/HOD/FINANCE (SPV dinormalisasi)', function () {
   const auth = loadAuth();
   assert.equal(auth.canAccessHppFinance('SUPERVISOR'), true);
-  assert.equal(auth.canAccessHppFinance('SPV'), true);
+  assert.equal(auth.canAccessHppFinance('SPV'), true); // kompatibilitas lama
   assert.equal(auth.canAccessHppFinance('HOD'), true);
   assert.equal(auth.canAccessHppFinance('FINANCE'), true);
   assert.equal(auth.canAccessHppFinance('finance'), true);
@@ -103,7 +103,7 @@ test('WMS.auth.canAccessHppFinance hanya membuka SUPERVISOR/SPV/HOD/FINANCE', fu
   assert.equal(auth.canAccessHppFinance(''), false);
 });
 
-test('shell sidebar/topbar menerapkan Laporan semua role dan Monitoring setara SUPERVISOR/SPV/HOD', function () {
+test('shell sidebar/topbar menerapkan Laporan semua role dan Monitoring setara SUPERVISOR/HOD', function () {
   ['cv-epic.html', 'pt-gea.html'].forEach(function (fileName) {
     const html = read(fileName);
     const navStart = html.indexOf('<nav class="sidebar__nav"');
@@ -116,10 +116,10 @@ test('shell sidebar/topbar menerapkan Laporan semua role dan Monitoring setara S
     assert.match(nav, /data-module="laporan"[\s\S]*?<span class="nav-item__text">Laporan<\/span>/);
     assert.doesNotMatch(nav, /data-module="laporan"[^>]*data-requires-role=/);
 
-    assert.match(nav, /href="dashboard-so\.html"[\s\S]*?data-allowed-roles="SUPERVISOR,SPV,HOD"[\s\S]*?>/);
+    assert.match(nav, /href="dashboard-so\.html"[\s\S]*?data-allowed-roles="SUPERVISOR,HOD"[\s\S]*?>/);
     const hrHref = fileName === 'pt-gea.html' ? 'dashboard-hr.html?from=GEA' : 'dashboard-hr.html?from=EPIC';
     assert.ok(nav.includes(hrHref), fileName + ' harus punya link Monitoring HR');
-    assert.match(nav, /data-allowed-roles="SUPERVISOR,SPV,HOD"[\s\S]*?data-hr-nav|data-hr-nav[\s\S]*?data-allowed-roles="SUPERVISOR,SPV,HOD"/);
+    assert.match(nav, /data-allowed-roles="SUPERVISOR,HOD"[\s\S]*?data-hr-nav|data-hr-nav[\s\S]*?data-allowed-roles="SUPERVISOR,HOD"/);
 
     const visibleTopbar = topbar.split('Kompatibilitas test/tautan lama')[0];
     assert.ok(!/>\s*Monitoring SO\s*</.test(visibleTopbar), fileName + ' topbar tidak boleh punya tombol Monitoring SO');

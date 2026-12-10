@@ -533,7 +533,7 @@ function approveProcurement(ctx) {
 }
 
 /**
- * Membatalkan dokumen pengajuan (HOD/SPV/SUPERVISOR) dan membatalkan antrean
+ * Membatalkan dokumen pengajuan (HOD/SUPERVISOR) dan membatalkan antrean
  * Inbound_Log pending yang masih terhubung.
  *
  * @param {Object} context Context route.
@@ -542,9 +542,9 @@ function approveProcurement(ctx) {
 function cancelProcurement(context) {
   const warehouse = resolveWarehouse_(context);
   const role = normalizeText_(context && context.session && context.session.role).toUpperCase();
-  const allowedRoles = ['HOD', 'SPV', 'SUPERVISOR'];
+  const allowedRoles = ['HOD', 'SUPERVISOR'];
   if (allowedRoles.indexOf(role) === -1) {
-    throw createAppError(403, 'Akses ditolak: hanya role HOD atau SPV atau SUPERVISOR yang dapat membatalkan pengajuan.');
+    throw createAppError(403, 'Akses ditolak: hanya role HOD atau SUPERVISOR yang dapat membatalkan pengajuan.');
   }
 
   const payload = (context && context.payload && typeof context.payload === 'object')

@@ -23,7 +23,6 @@ const AUTH_CONFIG = {
   ROLE_RANK: {
     STAFF: 1,
     SUPERVISOR: 2,
-    SPV: 2,
     HOD: 2,
     // FINANCE memiliki akses baca valuasi HPP/laporan, tetapi bukan rank
     // supervisor operasional. Router juga menolak FINANCE pada route mutasi
@@ -33,19 +32,31 @@ const AUTH_CONFIG = {
 };
 
 /**
+ * Normalisasi role kanonik.
+ * Kompatibilitas data lama: SPV dibaca sebagai SUPERVISOR.
+ * @param {*} value Role mentah.
+ * @return {string} Role kanonik.
+ */
+function normalizeRole_(value) {
+  const role = normalizeText_(value).toUpperCase();
+  if (role === 'SPV') return 'SUPERVISOR';
+  return role;
+}
+
+/**
  * Role yang boleh melihat HPP dan valuasi persediaan.
  *
  * @param {Object|string|null} session Sesi pengguna atau role langsung.
- * @return {boolean} True untuk SUPERVISOR, SPV, HOD, dan FINANCE.
+ * @return {boolean} True untuk SUPERVISOR, HOD, dan FINANCE.
  */
 function canAccessHppFinance(session) {
-  const role = normalizeText_(
+  const role = normalizeRole_(
     typeof session === 'string'
       ? session
       : (session && (session.role || (session.user && session.user.role)))
-  ).toUpperCase();
+  );
 
-  return role === 'SUPERVISOR' || role === 'SPV' || role === 'HOD' || role === 'FINANCE';
+  return role === 'SUPERVISOR' || role === 'HOD' || role === 'FINANCE';
 }
 
 /**
@@ -111,7 +122,7 @@ function login(username, pinHash, targetWarehouse) {
     throw createAppError(403, 'Akun Anda tidak aktif. Hubungi administrator.');
   }
 
-  const role = normalizeText_(userRow.record.Role).toUpperCase();
+  const role = normalizeRole_(userRow.record.Role);
 
   if (!AUTH_CONFIG.ROLE_RANK[role]) {
     throw createAppError(403, 'Role pengguna tidak dikenali. Hubungi administrator.');
@@ -220,7 +231,8 @@ function validateSession(token, requiredWarehouse, requiredRole) {
       throw createAppError(500, 'Konfigurasi role tidak valid: ' + role);
     }
 
-    const sessionRank = AUTH_CONFIG.ROLE_RANK[normalizeText_(session.role).toUpperCase()];
+    const normalizedSessionRole = normalizeRole_(session.role);
+    const sessionRank = AUTH_CONFIG.ROLE_RANK[normalizedSessionRole];
 
     if (!sessionRank) {
       throw createAppError(403, 'Role pengguna tidak dikenali.');
