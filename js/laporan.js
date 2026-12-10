@@ -97,15 +97,13 @@
       kolom: [
         { field: 'Tanggal', header: 'Tanggal' },
         { field: 'Kode_SKU', header: 'Kode SKU' },
-        { field: 'Nama_Barang', header: 'Nama Barang' },
         { field: 'Jenis_Transaksi', header: 'Jenis' },
         { field: 'Referensi_ID', header: 'Referensi' },
-        { field: 'Tujuan', fallbackFields: ['namaOutlet', 'Keterangan', 'noDokumen'], header: 'Tujuan / Keterangan' },
+        { field: 'Tujuan', fallbackFields: ['namaOutlet', 'Keterangan', 'noDokumen', 'Referensi_ID'], header: 'Tujuan / Keterangan' },
         { field: 'Saldo_Awal', header: 'Saldo Awal', type: 'number' },
         { field: 'Qty_Masuk', header: 'Masuk', type: 'number' },
         { field: 'Qty_Keluar', header: 'Keluar', type: 'number' },
-        { field: 'Saldo_Akhir', header: 'Saldo Akhir', type: 'number' },
-        { field: 'PIC', header: 'PIC' }
+        { field: 'Saldo_Akhir', header: 'Saldo Akhir', type: 'number' }
       ]
     },
     'persediaan': {
@@ -119,14 +117,14 @@
         { field: 'Kategori', header: 'Kategori' },
         { field: 'Satuan', header: 'Satuan' },
         { field: 'Lokasi_Rak', header: 'Lokasi Rak' },
-        { field: 'Stok_Aktif', header: 'Stok Aktif', type: 'number' },
-        { field: 'Stok_Karantina', header: 'Stok Karantina', type: 'number' },
-        { field: 'Total_Qty', header: 'Total Qty', type: 'number' },
-        { field: 'Harga_HPP', header: 'Harga HPP', type: 'currency', financeOnly: true },
-        { field: 'Nilai_Aktif', header: 'Nilai Aktif', type: 'currency', financeOnly: true },
-        { field: 'Nilai_Karantina', header: 'Nilai Karantina', type: 'currency', financeOnly: true },
-        { field: 'Total_Nilai_Persediaan', header: 'Total Nilai Persediaan', type: 'currency', financeOnly: true },
-        { field: 'Last_Update', header: 'Update Terakhir' }
+        { field: 'Saldo_Awal', header: 'Saldo Awal', type: 'number' },
+        { field: 'Nilai_Saldo_Awal', header: 'Nilai Saldo Awal', type: 'currency', financeOnly: true },
+        { field: 'Masuk', fallbackField: 'Qty_Masuk', header: 'Masuk', type: 'number' },
+        { field: 'Nilai_Masuk', header: 'Nilai Masuk', type: 'currency', financeOnly: true },
+        { field: 'Keluar', fallbackField: 'Qty_Keluar', header: 'Keluar', type: 'number' },
+        { field: 'Nilai_Keluar', header: 'Nilai Keluar', type: 'currency', financeOnly: true },
+        { field: 'Saldo_Akhir', header: 'Saldo Akhir', type: 'number' },
+        { field: 'Nilai_Saldo_Akhir', header: 'Nilai Saldo Akhir', type: 'currency', financeOnly: true }
       ]
     },
     'penerimaan': {
@@ -1079,21 +1077,39 @@
     var metrics = [];
 
     if (jenis === 'rekap-stok' || jenis === 'persediaan') {
-      var totalAktif = 0;
-      var totalKarantina = 0;
-      var totalNilai = 0;
+      var totalSaldoAwal = 0;
+      var totalMasuk = 0;
+      var totalKeluar = 0;
+      var totalSaldoAkhir = 0;
+      var totalNilaiSaldoAwal = 0;
+      var totalNilaiMasuk = 0;
+      var totalNilaiKeluar = 0;
+      var totalNilaiSaldoAkhir = 0;
       list.forEach(function (item) {
-        totalAktif += toNumber(item.Stok_Aktif);
-        totalKarantina += toNumber(item.Stok_Karantina);
-        totalNilai += toNumber(item.Total_Nilai_Persediaan);
+        totalSaldoAwal += toNumber(item.Saldo_Awal);
+        totalMasuk += toNumber(item.Masuk != null ? item.Masuk : item.Qty_Masuk);
+        totalKeluar += toNumber(item.Keluar != null ? item.Keluar : item.Qty_Keluar);
+        totalSaldoAkhir += toNumber(item.Saldo_Akhir);
+        totalNilaiSaldoAwal += toNumber(item.Nilai_Saldo_Awal);
+        totalNilaiMasuk += toNumber(item.Nilai_Masuk);
+        totalNilaiKeluar += toNumber(item.Nilai_Keluar);
+        totalNilaiSaldoAkhir += toNumber(item.Nilai_Saldo_Akhir != null ? item.Nilai_Saldo_Akhir : item.Total_Nilai_Persediaan);
       });
-      metrics = [
-        { label: 'Total SKU', value: list.length },
-        { label: 'Total Stok Aktif', value: totalAktif },
-        { label: 'Total Stok Karantina', value: totalKarantina }
-      ];
       if (jenis === 'persediaan' && canViewBaso()) {
-        metrics.unshift({ label: 'Total Nilai Persediaan (Rp)', value: formatRupiah(totalNilai), tone: 'highlight' });
+        metrics = [
+          { label: 'Nilai Saldo Akhir (Rp)', value: formatRupiah(totalNilaiSaldoAkhir), tone: 'highlight' },
+          { label: 'Nilai Masuk (Rp)', value: formatRupiah(totalNilaiMasuk) },
+          { label: 'Nilai Keluar (Rp)', value: formatRupiah(totalNilaiKeluar) },
+          { label: 'Total Saldo Akhir (Qty)', value: totalSaldoAkhir }
+        ];
+      } else {
+        metrics = [
+          { label: 'Total SKU', value: list.length },
+          { label: 'Total Saldo Awal', value: totalSaldoAwal },
+          { label: 'Total Masuk', value: totalMasuk },
+          { label: 'Total Keluar', value: totalKeluar },
+          { label: 'Total Saldo Akhir', value: totalSaldoAkhir }
+        ];
       }
     } else if (jenis === 'mutasi' || jenis === 'kartu-stok') {
       var masuk = 0;
@@ -1394,9 +1410,17 @@
     var detailLines = [];
     if (key === 'rekap-stok' || key === 'persediaan') {
       list.slice().sort(function (a, b) {
-        return toNumber(a.Stok_Aktif) - toNumber(b.Stok_Aktif);
+        return toNumber(a.Saldo_Akhir) - toNumber(b.Saldo_Akhir);
       }).slice(0, 15).forEach(function (item, idx) {
-        detailLines.push((idx + 1) + '. ' + (item.Kode_SKU || '-') + ' | ' + (item.Nama_Barang || '-') + ' | Aktif: ' + toNumber(item.Stok_Aktif) + ' | Karantina: ' + toNumber(item.Stok_Karantina) + (item.Lokasi_Rak ? ' | Rak: ' + item.Lokasi_Rak : ''));
+        var line = (idx + 1) + '. ' + (item.Kode_SKU || '-') + ' | ' + (item.Nama_Barang || '-') +
+          ' | Awal: ' + toNumber(item.Saldo_Awal) +
+          ' | Masuk: ' + toNumber(item.Masuk != null ? item.Masuk : item.Qty_Masuk) +
+          ' | Keluar: ' + toNumber(item.Keluar != null ? item.Keluar : item.Qty_Keluar) +
+          ' | Akhir: ' + toNumber(item.Saldo_Akhir);
+        if (canViewBaso() && item.Nilai_Saldo_Akhir !== undefined && item.Nilai_Saldo_Akhir !== null && item.Nilai_Saldo_Akhir !== '') {
+          line += ' | Nilai Akhir: ' + formatRupiah(item.Nilai_Saldo_Akhir);
+        }
+        detailLines.push(line);
       });
     } else if (key === 'mutasi' || key === 'kartu-stok') {
       list.slice(0, 15).forEach(function (item, idx) {
@@ -2458,6 +2482,10 @@
   };
 
   WMS.laporan.buildBasoItems = buildBasoItems;
+  WMS.laporan.columnValue = columnValue;
+  WMS.laporan.formatDisplayValue = formatDisplayValue;
+  WMS.laporan.rawValueForExport = rawValueForExport;
+  WMS.laporan.JENIS_LAPORAN = JENIS_LAPORAN;
   WMS.laporan.buildCsvContent = buildCsvContent;
   WMS.laporan.buildExcelContent = buildExcelContent;
   WMS.laporan.parseDetailJson = parseDetailJson;

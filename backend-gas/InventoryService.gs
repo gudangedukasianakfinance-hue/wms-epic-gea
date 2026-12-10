@@ -2054,49 +2054,157 @@ function filterRowsByDateSku_(rows, dateFields, dari, sampai, kodeSku) {
 function reportPersediaan_(ctx, warehouse, dari, sampai, kodeSku) {
   const stock = getInventoryStock(ctx);
   const canViewValue = typeof canAccessHppFinance === 'function' && canAccessHppFinance(ctx && ctx.session && ctx.session.role);
-  const sku = normalizeText_(kodeSku).toUpperCase();
-  let hppBySku = {};
+  const skuFilter = normalizeText_(kodeSku).toUpperCase();
+  const dariDate = isValidIsoDate_(dari) ? dari : '';
+  const sampaiDate = isValidIsoDate_(sampai) ? sampai : '';
   const masterMap = buildMasterBarangMap_();
 
-  if (canViewValue && typeof HppService !== 'undefined' && HppService && typeof HppService.list === 'function') {
-    try {
-      const hpp = HppService.list({ warehouse: warehouse, params: { warehouse: warehouse } });
-      (hpp && hpp.items || []).forEach(function (item) {
-        const key = normalizeText_(item.Kode_SKU || item.kodeSku).toUpperCase();
-        if (key) hppBySku[key] = item;
-      });
-    } catch (error) {
-      hppBySku = {};
+  // Full-scan movement source (never 300-row limited)
+  const spreadsheet = getWarehouseSpreadsheet_(warehouse);
+  const kartuRecords = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.KARTU_STOK);
+  const outboundState = buildOutboundStockCardState_(spreadsheet);
+  const ledgerState = buildKartuStokLedgerState_(kartuRecords);
+  const virtualRows = buildVirtualOutboundKartuRows_(outboundState, ledgerState, '');
+  const allMovementRows = (kartuRecords.rows || []).map(function (row) { return row.record; })
+    .concat(virtualRows || []);
+
+  function classifyMovement(record) {
+    var jenis = normalizeText_(record.Jenis_Transaksi).toUpperCase();
+    var qtyMasuk = Math.max(0, toNumber_(record.Qty_Masuk));
+    var qtyKeluar = Math.max(0, toNumber_(record.Qty_Keluar));
+    // default by fields
+    var masuk = 0;
+    var keluar = 0;
+
+    if (jenis === 'DUPLICATE_INBOUND' || jenis === 'INFO' || jenis === '') {
+      return { masuk: 0, keluar: 0 };
     }
+
+    if (jenis === 'OUTBOUND_ROLLBACK' || jenis === 'CANCEL_ROLLBACK') {
+      // rollback returns stock; net against keluar
+      keluar = -qtyMasuk;
+      if (qtyKeluar > 0 && qtyMasuk === 0) keluar = -qtyKeluar;
+      return { masuk: 0, keluar: keluar };
+    }
+
+    if (jenis === 'KARANTINA') {
+      // Physical quarantine in (counted as masuk). Does not increase active saldo in kartu engine,
+      // but does increase total persediaan (aktif+karantina).
+      return { masuk: qtyMasuk, keluar: 0 };
+    }
+
+    if (jenis === 'INBOUND' || jenis === 'TRANSFER_IN') {
+      return { masuk: qtyMasuk, keluar: 0 };
+    }
+
+    if (jenis === 'OUTBOUND' || jenis === 'TRANSFER_OUT') {
+      return { masuk: 0, keluar: qtyKeluar };
+    }
+
+    if (jenis === 'ADJUSTMENT_SO' || jenis === 'ADJUSTMENT' || jenis === 'STOCK_OPNAME') {
+      if (qtyMasuk > 0) return { masuk: qtyMasuk, keluar: 0 };
+      if (qtyKeluar > 0) return { masuk: 0, keluar: qtyKeluar };
+      return { masuk: 0, keluar: 0 };
+    }
+
+    // fallback: use qty fields
+    return { masuk: qtyMasuk, keluar: qtyKeluar };
+  }
+
+  const movementBySku = {};
+  allMovementRows.forEach(function (record) {
+    var sku = normalizeText_(record.Kode_SKU).toUpperCase();
+    if (!sku) return;
+    if (skuFilter && skuFilter !== 'ALL' && sku !== skuFilter) return;
+
+    var m = movementBySku[sku] || (movementBySku[sku] = { masukPeriod: 0, keluarPeriod: 0, netAfterEnd: 0 });
+    var cm = classifyMovement(record);
+    var tgl = parseDateOnly_(record.Tanggal);
+    if (!tgl) {
+      // if no date, treat as before period (conservative) unless no period
+      if (!dariDate && !sampaiDate) {
+        m.masukPeriod += cm.masuk;
+        m.keluarPeriod += cm.keluar;
+      }
+      return;
+    }
+
+    var inPeriod = (!dariDate || tgl >= dariDate) && (!sampaiDate || tgl <= sampaiDate);
+    var afterEnd = sampaiDate ? (tgl > sampaiDate) : false;
+
+    if (inPeriod) {
+      m.masukPeriod += cm.masuk;
+      m.keluarPeriod += cm.keluar;
+    } else if (afterEnd) {
+      m.netAfterEnd += (cm.masuk - cm.keluar);
+    }
+    // before dari: does not affect akhir/afterEnd; used implicitly via balance identity
+  });
+
+  // Valuation
+  let valuationBySku = {};
+  if (canViewValue && typeof HppService !== 'undefined' && HppService && typeof HppService.getPeriodValuation === 'function') {
+    try {
+      valuationBySku = HppService.getPeriodValuation({ entitas: warehouse, dari: dariDate, sampai: sampaiDate }) || {};
+    } catch (e) { valuationBySku = {}; }
   }
 
   const items = (stock.items || []).filter(function (item) {
-    return !sku || sku === 'ALL' || normalizeText_(item.Kode_SKU).toUpperCase() === sku;
+    var key = normalizeText_(item.Kode_SKU).toUpperCase();
+    return !skuFilter || skuFilter === 'ALL' || key === skuFilter;
   }).map(function (item) {
-    const key = normalizeText_(item.Kode_SKU).toUpperCase();
-    const master = masterMap[key] || null;
-    const hpp = hppBySku[key] || null;
-    const stokAktif = toNumber_(item.Stok_Aktif);
-    const stokKarantina = toNumber_(item.Stok_Karantina);
-    const qtyLayer = hpp ? (toNumber_(hpp.Qty_Layer_Aktif) + toNumber_(hpp.Qty_Layer_Karantina)) : 0;
-    const hasLayer = !!hpp && (qtyLayer > 0 || normalizeText_(hpp.Status).toUpperCase() !== 'BELUM_ADA_LAYER');
-    const hargaHppNum = toNumber_(hpp ? (hpp.Harga_HPP_Aktif != null ? hpp.Harga_HPP_Aktif : hpp.hargaHppAktif) : 0);
-    const shouldNullValue = !hasLayer && hargaHppNum === 0;
+    var key = normalizeText_(item.Kode_SKU).toUpperCase();
+    var master = masterMap[key] || null;
+    var mov = movementBySku[key] || { masukPeriod: 0, keluarPeriod: 0, netAfterEnd: 0 };
+    var saldoSekarang = toNumber_(item.Stok_Aktif) + toNumber_(item.Stok_Karantina);
+    var saldoAkhir = roundHpp_(saldoSekarang - mov.netAfterEnd);
+    if (Math.abs(saldoAkhir) < 0.0001) saldoAkhir = 0;
+    var masuk = roundHpp_(mov.masukPeriod);
+    var keluar = roundHpp_(mov.keluarPeriod);
+    var saldoAwal = roundHpp_(saldoAkhir - masuk + keluar);
+    if (Math.abs(saldoAwal) < 0.0001) saldoAwal = 0;
 
-    const row = Object.assign({}, item, {
+    var row = {
+      Kode_SKU: key,
       Nama_Barang: normalizeText_(item.Nama_Barang) || (master ? master.Nama_Barang : '') || '',
       Kategori: normalizeText_(item.Kategori || item.Category) || (master ? master.Kategori : '') || '',
       Satuan: normalizeText_(item.Satuan || item.Unit) || (master ? master.Satuan : '') || '',
-      Total_Qty: stokAktif + stokKarantina,
-      Qty_Layer: hpp ? qtyLayer : (stokAktif + stokKarantina)
-    });
+      Lokasi_Rak: normalizeText_(item.Lokasi_Rak),
+      Saldo_Awal: saldoAwal,
+      Masuk: masuk,
+      Keluar: keluar,
+      Saldo_Akhir: saldoAkhir
+    };
 
     if (canViewValue) {
-      row.Harga_HPP = shouldNullValue ? null : hargaHppNum;
-      row.Nilai_Aktif = shouldNullValue ? null : roundHpp_(stokAktif * hargaHppNum);
-      row.Nilai_Karantina = shouldNullValue ? null : roundHpp_(stokKarantina * hargaHppNum);
-      row.Total_Nilai_Persediaan = shouldNullValue ? null : roundHpp_(toNumber_(row.Nilai_Aktif) + toNumber_(row.Nilai_Karantina));
-      row.Status_HPP = hpp ? (hpp.Status || '') : 'BELUM_ADA_LAYER';
+      var v = valuationBySku[key] || null;
+      var hasHppData = !!(v && v.hasHppData);
+      if (!hasHppData) {
+        row.Nilai_Saldo_Awal = null;
+        row.Nilai_Masuk = null;
+        row.Nilai_Keluar = null;
+        row.Nilai_Saldo_Akhir = null;
+        row.Harga_HPP = null;
+      } else {
+        var nilaiMasuk = roundHpp_(v.nilaiMasukPeriod || 0);
+        var nilaiKeluar = roundHpp_(v.nilaiKeluarPeriod || 0);
+        var nilaiSaldoAkhir = roundHpp_(v.nilaiSaldoAkhir || 0);
+        var nilaiSaldoAwal = roundHpp_(nilaiSaldoAkhir - nilaiMasuk + nilaiKeluar);
+        // fallback: if no movement/layer values but there is active HPP and stock
+        if (nilaiMasuk === 0 && masuk > 0 && toNumber_(v.hargaHppAktif) > 0) nilaiMasuk = roundHpp_(masuk * toNumber_(v.hargaHppAktif));
+        if (nilaiKeluar === 0 && keluar > 0 && toNumber_(v.hargaHppAktif) > 0) nilaiKeluar = roundHpp_(keluar * toNumber_(v.hargaHppAktif));
+        if (nilaiSaldoAkhir === 0 && saldoAkhir > 0 && toNumber_(v.hargaHppAktif) > 0 && toNumber_(v.nilaiSaatIni) === 0 && nilaiMasuk === 0 && nilaiKeluar === 0) {
+          nilaiSaldoAkhir = roundHpp_(saldoAkhir * toNumber_(v.hargaHppAktif));
+        }
+        nilaiSaldoAwal = roundHpp_(nilaiSaldoAkhir - nilaiMasuk + nilaiKeluar);
+        if (saldoAwal === 0 && nilaiSaldoAwal !== 0 && Math.abs(nilaiSaldoAwal) < 1) nilaiSaldoAwal = 0;
+
+        row.Nilai_Saldo_Awal = nilaiSaldoAwal;
+        row.Nilai_Masuk = nilaiMasuk;
+        row.Nilai_Keluar = nilaiKeluar;
+        row.Nilai_Saldo_Akhir = nilaiSaldoAkhir;
+        row.Harga_HPP = toNumber_(v.hargaHppAktif || 0);
+      }
     }
 
     return row;
@@ -2104,19 +2212,25 @@ function reportPersediaan_(ctx, warehouse, dari, sampai, kodeSku) {
 
   const summary = {
     totalSku: items.length,
-    totalStokAktif: items.reduce(function (s, i) { return s + toNumber_(i.Stok_Aktif); }, 0),
-    totalStokKarantina: items.reduce(function (s, i) { return s + toNumber_(i.Stok_Karantina); }, 0)
+    totalSaldoAwal: items.reduce(function (s, i) { return s + toNumber_(i.Saldo_Awal); }, 0),
+    totalMasuk: items.reduce(function (s, i) { return s + toNumber_(i.Masuk); }, 0),
+    totalKeluar: items.reduce(function (s, i) { return s + toNumber_(i.Keluar); }, 0),
+    totalSaldoAkhir: items.reduce(function (s, i) { return s + toNumber_(i.Saldo_Akhir); }, 0)
   };
 
   if (canViewValue) {
-    summary.totalNilaiPersediaan = items.reduce(function (s, i) { return s + toNumber_(i.Total_Nilai_Persediaan); }, 0);
+    summary.totalNilaiSaldoAwal = roundHpp_(items.reduce(function (s, i) { return s + toNumber_(i.Nilai_Saldo_Awal); }, 0));
+    summary.totalNilaiMasuk = roundHpp_(items.reduce(function (s, i) { return s + toNumber_(i.Nilai_Masuk); }, 0));
+    summary.totalNilaiKeluar = roundHpp_(items.reduce(function (s, i) { return s + toNumber_(i.Nilai_Keluar); }, 0));
+    summary.totalNilaiSaldoAkhir = roundHpp_(items.reduce(function (s, i) { return s + toNumber_(i.Nilai_Saldo_Akhir); }, 0));
+    summary.totalNilaiPersediaan = summary.totalNilaiSaldoAkhir;
   }
 
   return {
     entitas: warehouse,
     jenis: 'persediaan',
-    dari: dari || '',
-    sampai: sampai || '',
+    dari: dariDate,
+    sampai: sampaiDate,
     kodeSku: kodeSku || 'ALL',
     canViewValue: canViewValue,
     items: items,

@@ -130,9 +130,9 @@ function loadLaporan(options) {
         requests.push({ action: action, params: params || {} });
         if (action === 'REPORT_DATA') {
           return Promise.resolve({
-            items: [{ Kode_SKU: 'SKU-1', Nama_Barang: 'Barang A', Lokasi_Rak: 'A1', Stok_Aktif: 10, Stok_Karantina: 2, Harga_HPP: 1500, Nilai_Aktif: 15000, Nilai_Karantina: 3000, Total_Nilai_Persediaan: 18000, Last_Update: '2026-05-01' }],
+            items: [{ Kode_SKU: 'SKU-1', Nama_Barang: 'Barang A', Lokasi_Rak: 'A1', Saldo_Awal: 8, Nilai_Saldo_Awal: 12000, Masuk: 5, Nilai_Masuk: 7500, Keluar: 1, Nilai_Keluar: 1500, Saldo_Akhir: 12, Nilai_Saldo_Akhir: 18000, Harga_HPP: 1500 }],
             canViewValue: ['SUPERVISOR', 'SPV', 'HOD', 'FINANCE'].indexOf(role) !== -1,
-            summary: { totalNilaiPersediaan: 18000 }
+            summary: { totalSaldoAwal: 8, totalMasuk: 5, totalKeluar: 1, totalSaldoAkhir: 12, totalNilaiSaldoAwal: 12000, totalNilaiMasuk: 7500, totalNilaiKeluar: 1500, totalNilaiSaldoAkhir: 18000, totalNilaiPersediaan: 18000 }
           });
         }
         if (action === 'ARCHIVE_LIST') return Promise.resolve({ activePeriod: { label: 'Mei 2026' }, archives: [] });
@@ -172,7 +172,7 @@ test('Phase 3 menu: klik kartu membuka filter tanpa memuat data, lalu Tampilkan 
   assert.equal(last.params.entitas, 'EPIC');
 });
 
-test('Phase 3 role gate: STAFF tidak melihat kartu SO dan tidak melihat KPI Total Nilai Persediaan', async function () {
+test('Phase 3 role gate: STAFF tidak melihat kartu SO dan tidak melihat KPI valuasi persediaan', async function () {
   const h = loadLaporan({ role: 'STAFF' });
   await h.WMS.laporan.init({ force: true });
   const soBtn = h.menuButtons.find(function (b) { return b.getAttribute('data-report-menu') === 'so'; });
@@ -181,16 +181,18 @@ test('Phase 3 role gate: STAFF tidak melihat kartu SO dan tidak melihat KPI Tota
   h.menuButtons.find(function (b) { return b.getAttribute('data-report-menu') === 'persediaan'; }).click();
   await h.WMS.laporan.tampilkanLaporan();
   const kpiHtml = h.byId('laporan-preview-kpi').innerHTML;
-  assert.ok(kpiHtml.indexOf('Total Nilai Persediaan') === -1, 'STAFF tidak boleh melihat KPI nilai persediaan');
+  assert.ok(kpiHtml.indexOf('Nilai Saldo Akhir') === -1 && kpiHtml.indexOf('Nilai Masuk') === -1 && kpiHtml.indexOf('Nilai Keluar') === -1, 'STAFF tidak boleh melihat KPI nilai persediaan');
 });
 
-test('Phase 3 role gate: SUPERVISOR melihat KPI Total Nilai Persediaan', async function () {
+test('Phase 3 role gate: SUPERVISOR melihat KPI valuasi persediaan periode', async function () {
   const h = loadLaporan({ role: 'SUPERVISOR' });
   await h.WMS.laporan.init({ force: true });
   h.menuButtons.find(function (b) { return b.getAttribute('data-report-menu') === 'persediaan'; }).click();
   await h.WMS.laporan.tampilkanLaporan();
   const kpiHtml = h.byId('laporan-preview-kpi').innerHTML;
-  assert.ok(kpiHtml.indexOf('Total Nilai Persediaan') !== -1, 'Supervisor harus melihat KPI nilai persediaan');
+  assert.ok(kpiHtml.indexOf('Nilai Saldo Akhir (Rp)') !== -1, 'Supervisor harus melihat KPI Nilai Saldo Akhir');
+  assert.ok(kpiHtml.indexOf('Nilai Masuk (Rp)') !== -1, 'Supervisor harus melihat KPI Nilai Masuk');
+  assert.ok(kpiHtml.indexOf('Nilai Keluar (Rp)') !== -1, 'Supervisor harus melihat KPI Nilai Keluar');
 });
 
 test('Phase 3 single-entity: banner menampilkan entitas aktif dan request terkunci pada entitas konteks', async function () {
@@ -210,7 +212,7 @@ test('Phase 3 CSV/Excel export uses raw numeric values for finance/qty columns',
   const h = loadLaporan({ role: 'SUPERVISOR' });
   const cols = h.WMS.laporan._test.jenisLaporan.persediaan.kolom;
   const csv = h.WMS.laporan.buildCsvContent([
-    { Kode_SKU: 'SKU-1', Nama_Barang: 'A', Lokasi_Rak: 'R1', Stok_Aktif: 10, Stok_Karantina: 2, Harga_HPP: 1500, Nilai_Aktif: 15000, Nilai_Karantina: 3000, Total_Nilai_Persediaan: 18000, Last_Update: '2026-05-01' }
+    { Kode_SKU: 'SKU-1', Nama_Barang: 'A', Lokasi_Rak: 'R1', Saldo_Awal: 8, Nilai_Saldo_Awal: 12000, Masuk: 5, Nilai_Masuk: 7500, Keluar: 1, Nilai_Keluar: 1500, Saldo_Akhir: 12, Nilai_Saldo_Akhir: 18000, Harga_HPP: 1500 }
   ], cols);
   // should contain raw numbers, not Rp formatting
   assert.ok(csv.indexOf('1500') !== -1);
@@ -218,7 +220,7 @@ test('Phase 3 CSV/Excel export uses raw numeric values for finance/qty columns',
   assert.ok(csv.indexOf('Rp') === -1);
 
   const xls = h.WMS.laporan.buildExcelContent ? h.WMS.laporan.buildExcelContent([
-    { Kode_SKU: 'SKU-1', Nama_Barang: 'A', Lokasi_Rak: 'R1', Stok_Aktif: 10, Stok_Karantina: 2, Harga_HPP: 1500, Nilai_Aktif: 15000, Nilai_Karantina: 3000, Total_Nilai_Persediaan: 18000, Last_Update: '2026-05-01' }
+    { Kode_SKU: 'SKU-1', Nama_Barang: 'A', Lokasi_Rak: 'R1', Saldo_Awal: 8, Nilai_Saldo_Awal: 12000, Masuk: 5, Nilai_Masuk: 7500, Keluar: 1, Nilai_Keluar: 1500, Saldo_Akhir: 12, Nilai_Saldo_Akhir: 18000, Harga_HPP: 1500 }
   ], cols) : '';
   assert.ok(xls.indexOf('x:num="1500"') !== -1 || xls.indexOf('>1500<') !== -1);
   assert.ok(xls.indexOf('Rp') === -1);

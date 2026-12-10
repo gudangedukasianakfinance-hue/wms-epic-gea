@@ -1307,6 +1307,143 @@ function reconcileHpp_(ctx) {
   };
 }
 
+
+function isHppRestoreType_(jenis) {
+  return normalizeText_(jenis).toUpperCase().indexOf(HPP_CONFIG.RESTORE_PREFIX) === 0;
+}
+
+function inDateRangeIso_(dateOnly, dari, sampai) {
+  var d = parseDateOnly_(dateOnly);
+  if (!d) return false;
+  if (isValidIsoDate_(dari) && d < dari) return false;
+  if (isValidIsoDate_(sampai) && d > sampai) return false;
+  return true;
+}
+
+function isAfterIso_(dateOnly, sampai) {
+  var d = parseDateOnly_(dateOnly);
+  if (!d || !isValidIsoDate_(sampai)) return false;
+  return d > sampai;
+}
+
+/**
+ * Agregasi valuasi HPP periode per SKU untuk laporan persediaan.
+ * @param {{entitas:string,dari:string,sampai:string}} options
+ * @return {Object} map sku -> valuation
+ */
+function getPeriodValuation_(options) {
+  var data = options || {};
+  var entitas = normalizeHppEntity_(data.entitas || data.warehouse);
+  var dari = isValidIsoDate_(data.dari) ? data.dari : '';
+  var sampai = isValidIsoDate_(data.sampai) ? data.sampai : '';
+  var result = {};
+  if (!entitas) return result;
+
+  var layerRecords, mutasiRecords, masterRecords;
+  try { layerRecords = getHppLayerRecords_(entitas); } catch (e) { layerRecords = { rows: [] }; }
+  try { mutasiRecords = getHppMutasiRecords_(entitas); } catch (e) { mutasiRecords = { rows: [] }; }
+  try { masterRecords = getMasterHppRecords_(); } catch (e) { masterRecords = { rows: [] }; }
+
+  function ensure(sku) {
+    var k = normalizeText_(sku).toUpperCase();
+    if (!k) return null;
+    if (!result[k]) {
+      result[k] = {
+        sku: k,
+        hasHppData: false,
+        hargaHppAktif: 0,
+        nilaiSaatIni: 0,
+        nilaiMasukPeriod: 0,
+        nilaiKeluarPeriod: 0,
+        nilaiMasukAfterEnd: 0,
+        nilaiKeluarAfterEnd: 0
+      };
+    }
+    return result[k];
+  }
+
+  (masterRecords.rows || []).forEach(function (row) {
+    var rec = row.record || {};
+    if (normalizeHppEntity_(rec.Entitas) !== entitas) return;
+    var item = ensure(rec.Kode_SKU);
+    if (!item) return;
+    item.hargaHppAktif = toNumber_(rec.Harga_HPP_Aktif != null ? rec.Harga_HPP_Aktif : rec.Harga_HPP);
+    item.qtySisaMaster = toNumber_(rec.Qty_Sisa);
+    item.nilaiSisaMaster = roundHpp_(rec.Nilai_Sisa);
+    if (toNumber_(rec.Qty_Sisa) > 0 || toNumber_(rec.Nilai_Sisa) > 0 || toNumber_(rec.Harga_HPP_Aktif) > 0) item.hasHppData = true;
+  });
+
+  (layerRecords.rows || []).forEach(function (row) {
+    var rec = row.record || {};
+    if (normalizeHppEntity_(rec.Entitas) !== entitas) return;
+    var item = ensure(rec.Kode_SKU);
+    if (!item) return;
+    item.hasHppData = true;
+    var qtySisa = toNumber_(rec.Qty_Sisa);
+    var harga = toNumber_(rec.Harga_HPP);
+    item.nilaiSaatIni = roundHpp_(item.nilaiSaatIni + (qtySisa * harga));
+
+    var tgl = rec.Tanggal_Masuk;
+    var qtyMasuk = toNumber_(rec.Qty_Masuk);
+    var nilaiMasuk = roundHpp_(qtyMasuk * harga);
+    if (!dari && !sampai) {
+      // no period: treat all as in-period
+      item.nilaiMasukPeriod = roundHpp_(item.nilaiMasukPeriod + nilaiMasuk);
+    } else {
+      if (inDateRangeIso_(tgl, dari, sampai)) {
+        item.nilaiMasukPeriod = roundHpp_(item.nilaiMasukPeriod + nilaiMasuk);
+      } else if (sampai && isAfterIso_(tgl, sampai)) {
+        item.nilaiMasukAfterEnd = roundHpp_(item.nilaiMasukAfterEnd + nilaiMasuk);
+      }
+    }
+  });
+
+  (mutasiRecords.rows || []).forEach(function (row) {
+    var rec = row.record || {};
+    if (normalizeHppEntity_(rec.Entitas) !== entitas) return;
+    var item = ensure(rec.Kode_SKU);
+    if (!item) return;
+    item.hasHppData = true;
+    var tgl = rec.Tanggal;
+    var nilai = Math.abs(toNumber_(rec.Total_Nilai));
+    var isRestore = isHppRestoreType_(rec.Jenis_Transaksi);
+    var signed = isRestore ? -nilai : nilai; // consumption positive, restore reduces
+
+    if (!dari && !sampai) {
+      if (!isRestore) item.nilaiKeluarPeriod = roundHpp_(item.nilaiKeluarPeriod + nilai);
+      else item.nilaiKeluarPeriod = roundHpp_(item.nilaiKeluarPeriod - nilai);
+    } else {
+      if (inDateRangeIso_(tgl, dari, sampai)) {
+        item.nilaiKeluarPeriod = roundHpp_(item.nilaiKeluarPeriod + signed);
+      } else if (sampai && isAfterIso_(tgl, sampai)) {
+        item.nilaiKeluarAfterEnd = roundHpp_(item.nilaiKeluarAfterEnd + signed);
+      }
+    }
+  });
+
+  Object.keys(result).forEach(function (sku) {
+    var item = result[sku];
+    var nilaiSaatIni = roundHpp_(item.nilaiSaatIni);
+    // prefer live layer sum; fallback master nilai sisa if no layers but master has value
+    if (nilaiSaatIni === 0 && toNumber_(item.nilaiSisaMaster) > 0) nilaiSaatIni = roundHpp_(item.nilaiSisaMaster);
+    var nilaiSaldoAkhir = roundHpp_(nilaiSaatIni - item.nilaiMasukAfterEnd + item.nilaiKeluarAfterEnd);
+    if (nilaiSaldoAkhir < 0) nilaiSaldoAkhir = 0;
+    var nilaiMasukPeriod = roundHpp_(Math.max(0, item.nilaiMasukPeriod));
+    var nilaiKeluarPeriod = roundHpp_(Math.max(0, item.nilaiKeluarPeriod));
+    var nilaiSaldoAwal = roundHpp_(nilaiSaldoAkhir - nilaiMasukPeriod + nilaiKeluarPeriod);
+    // guard floating residue
+    if (Math.abs(nilaiSaldoAwal) < 0.01) nilaiSaldoAwal = 0;
+    if (nilaiSaldoAwal < 0) nilaiSaldoAwal = 0;
+
+    item.nilaiSaatIni = nilaiSaatIni;
+    item.nilaiSaldoAkhir = nilaiSaldoAkhir;
+    item.nilaiMasukPeriod = nilaiMasukPeriod;
+    item.nilaiKeluarPeriod = nilaiKeluarPeriod;
+    item.nilaiSaldoAwal = nilaiSaldoAwal;
+  });
+
+  return result;
+}
 const HppService = {
   ensureMasterHppSheet: ensureMasterHppSheet_,
   ensureWarehouseSheets: ensureHppWarehouseSheets_,
@@ -1319,5 +1456,6 @@ const HppService = {
   list: listHpp_,
   upsert: upsertHpp_,
   initOpening: initOpeningHpp_,
-  reconcile: reconcileHpp_
+  reconcile: reconcileHpp_,
+  getPeriodValuation: getPeriodValuation_
 };

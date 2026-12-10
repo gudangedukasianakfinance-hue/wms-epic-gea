@@ -90,8 +90,13 @@ test('getReportData enriches SO/persediaan/penerimaan/barang-keluar and avoids f
   ]);
   addSheet(harness.spreadsheet('EPIC'), 'Stok_Gudang', [
     STOK_HEADERS,
-    ['SKU-A', '', 'RAK-1', 10, 2, '2026-05-10'],
+    ['SKU-A', '', 'RAK-1', 8, 0, '2026-05-10'],
     ['SKU-B', 'Barang B', 'RAK-2', 5, 0, '2026-05-10']
+  ]);
+  addSheet(harness.spreadsheet('EPIC'), 'Kartu_Stok', [
+    KARTU_HEADERS,
+    ['MUT-1', '2026-05-01', 'SKU-A', 'IN-1', 'INBOUND', 0, 10, 0, 10, 'PIC1'],
+    ['MUT-2', '2026-05-02', 'SKU-A', 'OUT-1', 'OUTBOUND', 10, 0, 2, 8, 'PIC1']
   ]);
   addSheet(harness.spreadsheet('EPIC'), 'Inbound_Log', [
     INBOUND_HEADERS,
@@ -115,10 +120,17 @@ test('getReportData enriches SO/persediaan/penerimaan/barang-keluar and avoids f
   assert.equal(skuA.Nama_Barang, 'Barang A');
   assert.equal(skuA.Kategori, 'Minuman');
   assert.equal(skuA.Satuan, 'Botol');
-  assert.equal(skuA.Total_Qty, 12);
+  assert.equal(skuA.Saldo_Akhir, 8);
+  assert.equal(skuA.Masuk, 10);
+  assert.equal(skuA.Keluar, 2);
+  assert.equal(skuA.Saldo_Awal, 0);
+  assert.equal(skuA.Saldo_Awal + skuA.Masuk - skuA.Keluar, skuA.Saldo_Akhir);
   // no HPP layer exists -> must be null, not false 0
   assert.equal(skuA.Harga_HPP, null);
-  assert.equal(skuA.Total_Nilai_Persediaan, null);
+  assert.equal(skuA.Nilai_Saldo_Akhir, null);
+  assert.equal(skuA.Nilai_Saldo_Awal, null);
+  assert.equal(skuA.Nilai_Masuk, null);
+  assert.equal(skuA.Nilai_Keluar, null);
 
   const inbound = harness.run('getReportData')(Object.assign({}, ctxBase, { params: { jenis: 'penerimaan', entitas: 'EPIC' } }));
   assert.equal(inbound.items[0].Nama_Barang, 'Barang A');

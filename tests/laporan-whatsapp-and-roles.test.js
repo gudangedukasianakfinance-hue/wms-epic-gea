@@ -137,13 +137,16 @@ test('buildWhatsAppText menghasilkan format valid untuk 5 jenis laporan', functi
   const commonMeta = { entityCode: 'EPIC', periodLabel: 'Periode Aktif — Mei 2026', isArchiveMode: false };
 
   const rekap = build([
-    { Kode_SKU: 'SKU-1', Nama_Barang: 'Barang A', Lokasi_Rak: 'A1', Stok_Aktif: 2, Stok_Karantina: 1 },
-    { Kode_SKU: 'SKU-2', Nama_Barang: 'Barang B', Lokasi_Rak: 'A2', Stok_Aktif: 10, Stok_Karantina: 0 }
+    { Kode_SKU: 'SKU-1', Nama_Barang: 'Barang A', Lokasi_Rak: 'A1', Saldo_Awal: 1, Masuk: 2, Keluar: 0, Saldo_Akhir: 3 },
+    { Kode_SKU: 'SKU-2', Nama_Barang: 'Barang B', Lokasi_Rak: 'A2', Saldo_Awal: 8, Masuk: 3, Keluar: 1, Saldo_Akhir: 10 }
   ], 'rekap-stok', commonMeta);
-  assert.match(rekap, /\*LAPORAN OPERASIONAL GUDANG — CV EPIC\*/);
+  assert.match(rekap, /\*LAPORAN OPERASIONAL GUDANG .*CV EPIC\*/);
   assert.match(rekap, /Jenis: \*Laporan Rincian Persediaan\*/);
   assert.match(rekap, /Total SKU: 2/);
-  assert.match(rekap, /Total Stok Aktif: 12/);
+  assert.match(rekap, /Total Saldo Awal: 9/);
+  assert.match(rekap, /Total Masuk: 5/);
+  assert.match(rekap, /Total Keluar: 1/);
+  assert.match(rekap, /Total Saldo Akhir: 13/);
   assert.match(rekap, /SKU-1/);
 
   const mutasi = build([
