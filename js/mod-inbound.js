@@ -11,7 +11,7 @@
 
   var ui = WMS.ui;
   var COLSPAN = 9;
-  var state = { items: [], loaded: false, page: 1, pageSize: (ui.DEFAULT_PAGE_SIZE || 25) };
+  var state = { items: [], loaded: false, page: 1, pageSize: (ui.DEFAULT_PAGE_SIZE || 10) };
   var panel = null;
   var loadGen = 0;
   var activeStatusTab = 'PENDING_PUTAWAY';

@@ -1073,32 +1073,32 @@ body[data-warehouse="EPIC"] {
 /* --- KPI --- */
 .hr-kpis {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
-  margin-bottom: 20px;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
 }
 
 .hr-kpi {
   position: relative;
   overflow: hidden;
-  min-height: 122px;
-  padding: 16px 18px;
-  border-radius: 16px;
+  min-height: 98px;
+  padding: 14px 16px;
+  border-radius: var(--radius-card, 14px);
   border: 1px solid var(--theme-border);
   background: var(--theme-card);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-xs);
 }
 
 .hr-kpi::after {
   content: "";
   position: absolute;
-  right: -34px;
-  bottom: -46px;
-  width: 132px;
-  height: 132px;
+  right: -30px;
+  bottom: -42px;
+  width: 108px;
+  height: 108px;
   border-radius: 50%;
   background: var(--primary-light);
-  opacity: 0.7;
+  opacity: 0.5;
   pointer-events: none;
 }
 
@@ -1133,8 +1133,8 @@ body[data-warehouse="EPIC"] {
   position: relative;
   z-index: 1;
   display: block;
-  margin-top: 9px;
-  font-size: 30px;
+  margin-top: 7px;
+  font-size: 26px;
   line-height: 1;
   letter-spacing: -0.03em;
   color: var(--theme-text);
@@ -1144,7 +1144,7 @@ body[data-warehouse="EPIC"] {
   position: relative;
   z-index: 1;
   display: block;
-  margin-top: 9px;
+  margin-top: 6px;
   font-size: 11px;
   line-height: 1.35;
   color: var(--theme-muted);
@@ -1202,7 +1202,7 @@ body[data-warehouse="EPIC"] {
 
 .hr-branch-table th,
 .hr-branch-table td {
-  padding: 12px 14px;
+  padding: 9px 12px;
   border-bottom: 1px solid var(--theme-border);
   color: var(--theme-text);
   text-align: left;
@@ -1855,7 +1855,7 @@ body.hr-modal-open {
   }
 
   .hr-kpi {
-    min-height: 104px;
+    min-height: 92px;
   }
 
   .hr-section__head {
@@ -1879,6 +1879,330 @@ body.hr-modal-open {
   .hr-toast-root {
     right: 10px;
     bottom: 10px;
+  }
+}
+
+/* ==========================================================================
+   Dashboard SO — dipindahkan dari inline style dashboard-so.html
+   ========================================================================== */
+.so-page {
+  max-width: 1440px;
+  margin: auto;
+  padding: 20px;
+}
+
+.so-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.so-head h1 {
+  margin: 0 auto 0 0;
+  font-size: 22px;
+}
+
+.so-head-group {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.so-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  padding: 5px 7px;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.16);
+}
+
+.so-logo-img {
+  height: 38px;
+  width: auto;
+  object-fit: contain;
+  display: block;
+}
+
+[data-theme="dark"] .so-logo {
+  background: #fff;
+  border-color: rgba(255, 255, 255, 0.38);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.32);
+}
+
+.so-head button,
+.so-head a {
+  white-space: nowrap;
+}
+
+.so-filters,
+.so-kpis,
+.so-compare {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.so-filters {
+  grid-template-columns: repeat(4, minmax(130px, 1fr));
+}
+
+.so-kpis {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.so-compare {
+  grid-template-columns: 1fr 1fr;
+}
+
+.so-kpi,
+.so-panel {
+  background: var(--theme-card);
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-card, 14px);
+  padding: 14px;
+}
+
+.so-kpi span,
+.compare-item span {
+  display: block;
+  color: var(--theme-muted);
+  font-size: 13px;
+}
+
+.so-kpi strong,
+.compare-item strong {
+  display: block;
+  font-size: 23px;
+  margin-top: 6px;
+}
+
+.compare-item i {
+  display: block;
+  height: 6px;
+  background: var(--primary-color);
+  border-radius: 8px;
+  margin-top: 12px;
+}
+
+[data-theme="dark"] .compare-item i {
+  background: rgba(52, 211, 153, 0.5);
+}
+
+.so-kpi strong,
+.compare-item strong,
+.so-compare h2 {
+  color: var(--theme-text);
+}
+
+[data-theme="dark"] .so-compare h2 {
+  color: var(--theme-muted);
+}
+
+.so-panel {
+  overflow-x: auto;
+}
+
+.so-panel h2 {
+  font-size: 16px;
+  margin: 0 0 12px;
+}
+
+.so-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 850px;
+}
+
+.so-table th,
+.so-table td {
+  padding: 9px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--theme-border);
+  color: var(--theme-text);
+}
+
+.so-table th {
+  color: var(--theme-muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.so-table tbody tr[data-index] {
+  cursor: pointer;
+}
+
+.so-table tbody tr[data-index]:hover {
+  background: rgba(148, 163, 184, 0.1);
+}
+
+/* Baris di luar halaman paginasi aktif disembunyikan tanpa menghapus state. */
+.so-paged-out {
+  display: none !important;
+}
+
+[data-theme="dark"] .so-table tbody tr[data-index]:hover {
+  background: rgba(74, 110, 141, 0.15);
+}
+
+.so-table .num {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.so-page .empty,
+.so-table .empty {
+  text-align: center !important;
+  padding: 20px !important;
+  color: var(--theme-muted) !important;
+}
+
+.so-status {
+  padding: 4px 8px;
+  border-radius: 99px;
+  background: var(--primary-light);
+  color: var(--primary-color);
+  font-size: 11px;
+}
+
+[data-theme="dark"] .so-status {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.so-status--pending_approval {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+[data-theme="dark"] .so-status--pending_approval {
+  background: rgba(245, 158, 11, 0.12);
+  color: #fde68a;
+}
+
+.so-status--approved {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+[data-theme="dark"] .so-status--approved {
+  background: rgba(34, 197, 94, 0.15);
+  color: #bbf7d0;
+}
+
+.so-status--rejected {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+[data-theme="dark"] .so-status--rejected {
+  background: rgba(239, 68, 68, 0.15);
+  color: #fecaca;
+}
+
+.so-dialog {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.75);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  z-index: 20;
+}
+
+.so-dialog[hidden] {
+  display: none;
+}
+
+.so-dialog__card {
+  background: var(--theme-card);
+  color: var(--theme-text);
+  width: min(100%, 980px);
+  max-height: 90vh;
+  overflow: auto;
+  border: 1px solid var(--theme-border);
+  border-radius: var(--radius-card, 14px);
+  padding: 18px;
+}
+
+.so-dialog__top {
+  display: flex;
+  align-items: start;
+  gap: 10px;
+}
+
+.so-dialog__top h2 {
+  margin: 0 auto 4px 0;
+}
+
+.so-dialog__meta {
+  color: var(--theme-muted);
+  margin-bottom: 14px;
+}
+
+.so-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.so-period-info {
+  margin: -4px 0 14px;
+}
+
+.so-badge {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--primary-light);
+  color: var(--primary-color);
+  font-size: 12px;
+  font-weight: 600;
+  margin-left: 8px;
+}
+
+.so-post-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+
+.so-table-scroll {
+  overflow: auto;
+}
+
+@media (max-width: 800px) {
+  .so-filters {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .so-kpis {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
+  .so-head {
+    flex-wrap: wrap;
+  }
+
+  .so-head-group {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .so-head h1 {
+    width: auto;
+    order: 0;
+    font-size: 20px;
+    min-width: 0;
   }
 }
 

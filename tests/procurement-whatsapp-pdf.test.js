@@ -112,7 +112,7 @@ function loadProcurement() {
       badge(value) { return String(value || ''); },
       paginate(items, page, pageSize) {
         const list = Array.isArray(items) ? items : [];
-        const size = Number(pageSize) || 25;
+        const size = Number(pageSize) || 10;
         return { items: list, total: list.length, page: 1, pageSize: size, totalPages: 1, start: list.length ? 1 : 0, end: list.length };
       },
       renderPagination() {},

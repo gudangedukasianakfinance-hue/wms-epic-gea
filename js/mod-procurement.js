@@ -28,7 +28,7 @@
   var JENIS_TANPA = 'TANPA_KESEPAKATAN';
   var JENIS_DENGAN = 'DENGAN_KESEPAKATAN';
 
-  var state = { items: [], loaded: false, visibleLimit: 100 };
+  var state = { items: [], loaded: false, page: 1, pageSize: (ui.DEFAULT_PAGE_SIZE || 10) };
   var panel = null;
   var filterCtl = null;
   var activeMonth = ui.currentMonthWita();
@@ -535,17 +535,10 @@
     return '<div class="detail-grid">' + parts.join('') + '</div>';
   }
 
-  function itemsTable(doc) {
-    var items = docItems(doc);
-
-    if (!items.length) {
-      return '<p class="muted">Dokumen ini tidak memiliki baris item.</p>';
-    }
-
-    var showPrice = !isTanpaJenis(doc) || itemHasPrice(doc);
-    var rows = items.map(function (item, index) {
+  function itemRowsMarkup(items, showPrice, offset) {
+    return items.map(function (item, index) {
       return '<tr>' +
-        '<td class="muted">' + (index + 1) + '</td>' +
+        '<td class="muted">' + (offset + index + 1) + '</td>' +
         '<td class="nowrap">' + ui.esc(item.kodeSku || '—') + '</td>' +
         '<td>' + ui.esc(item.namaBarang || ui.skuLabel(item.kodeSku) || '—') + '</td>' +
         '<td class="num">' + ui.formatQty(item.qty) + '</td>' +
@@ -555,6 +548,21 @@
           : '') +
       '</tr>';
     }).join('');
+  }
+
+  function itemsTable(doc) {
+    var items = docItems(doc);
+
+    if (!items.length) {
+      return '<p class="muted">Dokumen ini tidak memiliki baris item.</p>';
+    }
+
+    var showPrice = !isTanpaJenis(doc) || itemHasPrice(doc);
+    var pageSize = Math.max(1, Number(ui.DEFAULT_PAGE_SIZE) || 10);
+    var paginated = items.length > pageSize;
+    var firstPage = paginated ? ui.paginate(items, 1, pageSize) : null;
+    var visible = firstPage ? firstPage.items : items;
+    var rows = itemRowsMarkup(visible, showPrice, 0);
 
     var head = '<thead><tr><th>#</th><th>SKU</th><th>Nama Barang</th><th class="num">Qty</th>' +
       (showPrice ? '<th class="num">Harga Satuan</th><th class="num">Subtotal</th>' : '') +
@@ -569,8 +577,10 @@
     '</div>';
 
     return '<div class="table-wrap proc-detail-table">' +
-      '<table class="data-table">' + head + '<tbody>' + rows + '</tbody></table>' +
-    '</div>' + totals;
+      '<table class="data-table table--dense">' + head + '<tbody id="proc-detail-body">' + rows + '</tbody></table>' +
+    '</div>' +
+    (paginated ? '<div id="proc-detail-pagination" class="table-pagination"></div>' : '') +
+    totals;
   }
 
   function openDetail(doc) {
@@ -595,6 +605,30 @@
       body: body,
       footer: footer,
       onMount: function (modal) {
+        var detailBody = modal.querySelector('#proc-detail-body');
+        var detailPagination = modal.querySelector('#proc-detail-pagination');
+        if (detailBody && detailPagination) {
+          var detailItems = docItems(doc);
+          var detailShowPrice = !isTanpaJenis(doc) || itemHasPrice(doc);
+          var detailPageSize = Math.max(1, Number(ui.DEFAULT_PAGE_SIZE) || 10);
+
+          var renderDetailPage = function (page) {
+            var meta = ui.paginate(detailItems, page, detailPageSize);
+            detailPageSize = meta.pageSize;
+            detailBody.innerHTML = itemRowsMarkup(meta.items, detailShowPrice, (meta.page - 1) * meta.pageSize);
+            ui.renderPagination(detailPagination, meta, { label: 'item' });
+          };
+
+          ui.renderPagination(detailPagination, ui.paginate(detailItems, 1, detailPageSize), { label: 'item' });
+          ui.bindPagination(detailPagination, {
+            onPageChange: renderDetailPage,
+            onPageSizeChange: function (size) {
+              detailPageSize = size;
+              renderDetailPage(1);
+            }
+          });
+        }
+
         var printBtn = modal.querySelector('[data-print-doc]');
         if (printBtn) {
           printBtn.addEventListener('click', function () { printDocument(doc); });

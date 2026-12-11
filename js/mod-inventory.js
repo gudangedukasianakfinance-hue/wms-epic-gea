@@ -18,7 +18,7 @@
     stockItems: [],
     stockLoaded: false,
     stockPage: 1,
-    stockPageSize: (ui.DEFAULT_PAGE_SIZE || 25),
+    stockPageSize: (ui.DEFAULT_PAGE_SIZE || 10),
     kartuItems: [],
     kartuLoaded: false,
     kartuVisibleLimit: 100,
@@ -29,7 +29,7 @@
     kartuMonth: ui.currentMonthWita(),
     kartuType: '',
     kartuPage: 1,
-    kartuPageSize: 25,
+    kartuPageSize: (ui.DEFAULT_PAGE_SIZE || 10),
     stockFilter: null,
     kartuFilter: null,
     transferSubmitting: false
@@ -599,7 +599,7 @@
         ? 'Tidak ada pergerakan stok untuk SKU ' + ui.esc(state.kartuSku) + '.'
         : 'Mutasi akan tercatat setelah ada transaksi inbound, outbound, transfer, atau adjustment SO.');
       if (count) count.textContent = '0 mutasi';
-      renderKartuPagination(0, 1, state.kartuPageSize || 25, 1);
+      renderKartuPagination(0, 1, state.kartuPageSize || ui.DEFAULT_PAGE_SIZE || 10, 1);
       return;
     }
 
@@ -609,7 +609,7 @@
       return matchesCriteria(kartuSearchText(item), criteria);
     });
 
-    var pageSize = Math.max(1, Number(state.kartuPageSize) || 25);
+    var pageSize = Math.max(1, Number(state.kartuPageSize) || ui.DEFAULT_PAGE_SIZE || 10);
     var totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
     var page = Math.min(Math.max(1, Number(state.kartuPage) || 1), totalPages);
     state.kartuPage = page;

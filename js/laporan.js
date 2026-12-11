@@ -56,8 +56,18 @@
     userRole: '',
     data: [],
     summary: null,
-    canViewValue: false
+    canViewValue: false,
+    reportItems: [],
+    reportPage: 1,
+    reportPageSize: 10,
+    hppItems: [],
+    hppPage: 1,
+    hppPageSize: 10
   };
+
+  // Draft input HPP yang belum disimpan. Dipakai agar nilai yang diketik
+  // pengguna tidak hilang saat berpindah halaman atau tabel dirender ulang.
+  var hppDraftMap = {};
 
   var REPORT_MENU = [
     { key: 'so', label: 'Laporan SO', desc: 'Berita Acara & Hasil Stock Opname', requiresHpp: true },
@@ -734,6 +744,8 @@
     state.selectedReport = '';
     state.reportLoaded = false;
     state.data = [];
+    state.reportItems = [];
+    state.reportPage = 1;
     setPreviewActionsVisible(false, 0);
     syncEntitySwitch();
   }
@@ -747,6 +759,8 @@
     state.selectedReport = jenis;
     state.reportLoaded = false;
     state.data = [];
+    state.reportItems = [];
+    state.reportPage = 1;
     if (menu) menu.hidden = true;
     if (filter) filter.hidden = false;
     if (preview) preview.hidden = false;
@@ -797,6 +811,8 @@
         syncEntitySwitch();
         await loadProductOptions();
         state.data = [];
+        state.reportItems = [];
+        state.reportPage = 1;
         state.reportLoaded = false;
         renderTable([], state.jenisSaatIni);
         renderKpi([]);
@@ -1094,14 +1110,134 @@
     return value;
   }
 
+  function paginateWithUi(items, page, pageSize) {
+    if (WMS.ui && typeof WMS.ui.paginate === 'function') {
+      return WMS.ui.paginate(items, page, pageSize);
+    }
+    var list = Array.isArray(items) ? items : [];
+    var total = list.length;
+    var size = Math.max(1, Number(pageSize) || 10);
+    var totalPages = Math.max(1, Math.ceil(total / size));
+    var current = Math.min(Math.max(1, Number(page) || 1), totalPages);
+    var startIndex = (current - 1) * size;
+    var endIndex = Math.min(startIndex + size, total);
+    return {
+      items: list.slice(startIndex, endIndex),
+      total: total,
+      page: current,
+      pageSize: size,
+      totalPages: totalPages,
+      start: total ? startIndex + 1 : 0,
+      end: endIndex
+    };
+  }
+
+  function renderPaginationWithUi(container, meta, options) {
+    if (!container) return;
+    if (WMS.ui && typeof WMS.ui.renderPagination === 'function') {
+      WMS.ui.renderPagination(container, meta, options);
+      return;
+    }
+    if (!meta || !meta.total) {
+      container.innerHTML = '';
+      container.hidden = true;
+      return;
+    }
+    container.hidden = false;
+    container.innerHTML = '<div class="pagination"><div class="pagination__meta">' +
+      meta.start + '&ndash;' + meta.end + ' dari ' + meta.total +
+      '</div></div>';
+  }
+
+  function bindPaginationWithUi(container, callbacks) {
+    if (!container) return;
+    if (WMS.ui && typeof WMS.ui.bindPagination === 'function') {
+      WMS.ui.bindPagination(container, callbacks);
+      return;
+    }
+    if (container.__wmsPaginationBound) return;
+    container.__wmsPaginationBound = true;
+    var cb = callbacks || {};
+    container.addEventListener('click', function (event) {
+      var btn = event.target.closest ? event.target.closest('[data-page]') : null;
+      if (!btn || btn.disabled || !container.contains(btn)) return;
+      var page = parseInt(btn.getAttribute('data-page'), 10);
+      if (page > 0 && typeof cb.onPageChange === 'function') cb.onPageChange(page);
+    });
+    container.addEventListener('change', function (event) {
+      var sel = event.target.closest ? event.target.closest('[data-page-size]') : null;
+      if (!sel || !container.contains(sel)) return;
+      var size = parseInt(sel.value, 10);
+      if (size > 0 && typeof cb.onPageSizeChange === 'function') cb.onPageSizeChange(size);
+    });
+  }
+
+  function setRowPaged(row, paged) {
+    if (!row) return;
+    if (paged) {
+      if (row.classList && typeof row.classList.add === 'function') {
+        row.classList.add('laporan-row--paged-out');
+      }
+      row.hidden = true;
+    } else {
+      if (row.classList && typeof row.classList.remove === 'function') {
+        row.classList.remove('laporan-row--paged-out');
+      }
+      row.hidden = false;
+    }
+  }
+
+  function applyReportPage(items) {
+    var list = Array.isArray(items) ? items : [];
+    var table = byId('laporan-preview-table');
+    var container = byId('laporan-preview-pagination');
+    var meta = paginateWithUi(list, state.reportPage, state.reportPageSize);
+    state.reportPage = meta.page;
+    state.reportPageSize = meta.pageSize;
+
+    if (table && typeof table.querySelectorAll === 'function') {
+      var rows = table.querySelectorAll('tbody tr');
+      var start = meta.start - 1;
+      var end = meta.end;
+      Array.prototype.forEach.call(rows, function (row, index) {
+        if (!row || typeof row.getAttribute !== 'function') return;
+        if (row.getAttribute('data-report-row') === null) return;
+        setRowPaged(row, index < start || index >= end);
+      });
+    }
+
+    renderPaginationWithUi(container, meta, { label: 'baris' });
+  }
+
+  function bindReportPagination() {
+    var container = byId('laporan-preview-pagination');
+    if (!container) return;
+    bindPaginationWithUi(container, {
+      onPageChange: function (page) {
+        state.reportPage = page;
+        applyReportPage(state.reportItems);
+      },
+      onPageSizeChange: function (size) {
+        state.reportPageSize = size;
+        state.reportPage = 1;
+        applyReportPage(state.reportItems);
+      }
+    });
+  }
+
   function renderTable(items) {
     var table = byId('laporan-preview-table');
     if (!table) return;
+
+    var list = Array.isArray(items) ? items : [];
+    state.reportItems = list;
+    bindReportPagination();
 
     var columns = visibleColumns(state.jenisSaatIni);
 
     if (!columns.length) {
       table.innerHTML = '<table><tbody><tr><td class="laporan-preview__table__empty">Jenis laporan belum dikenali.</td></tr></tbody></table>';
+      renderPaginationWithUi(byId('laporan-preview-pagination'), { total: 0 }, { label: 'baris' });
       return;
     }
 
@@ -1111,12 +1247,12 @@
 
     var body = '';
 
-    if (!items || !items.length) {
+    if (!list.length) {
       var emptyMsg = state.selectedReport ? 'Tidak ada data untuk periode yang dipilih.' : 'Pilih menu laporan, isi filter, lalu klik Tampilkan Laporan.';
       body = '<tr><td colspan="' + columns.length + '" class="laporan-preview__table__empty">' + escapeHtml(emptyMsg) + '</td></tr>';
     } else {
-      body = items.map(function (item) {
-        return '<tr>' + columns.map(function (column) {
+      body = list.map(function (item, index) {
+        return '<tr data-report-row="' + index + '">' + columns.map(function (column) {
           var raw = columnValue(item, column);
           var display = formatDisplayValue(column, raw);
           if (column && column.field === 'Jenis_Transaksi' && item && item.isVirtual) {
@@ -1133,6 +1269,8 @@
     Array.prototype.forEach.call(rows, function (row) {
       row.style.pageBreakInside = 'avoid';
     });
+
+    applyReportPage(list);
   }
 
   function buildKpiCards(metrics) {
@@ -1589,8 +1727,12 @@
     global.setTimeout(function () { try { global.URL.revokeObjectURL(url); } catch (error) {} }, 1000);
   }
 
+  function reportExportItems() {
+    return Array.isArray(state.data) ? state.data : [];
+  }
+
   WMS.laporan.unduhCsv = function () {
-    var items = Array.isArray(state.data) ? state.data : [];
+    var items = reportExportItems();
     var cols = visibleColumns(state.jenisSaatIni);
 
     if (!items.length) {
@@ -1621,7 +1763,7 @@
   }
 
   WMS.laporan.unduhExcel = function () {
-    var items = Array.isArray(state.data) ? state.data : [];
+    var items = reportExportItems();
     var cols = visibleColumns(state.jenisSaatIni);
 
     if (!items.length) {
@@ -1668,6 +1810,7 @@
     state.reportLoaded = false;
     state.summary = null;
     state.canViewValue = false;
+    state.reportPage = 1;
 
     if (table) {
       table.innerHTML = '<table><tbody><tr><td class="laporan-preview__table__empty">Sedang memuat data…</td></tr></tbody></table>';
@@ -1796,6 +1939,7 @@
         + '</div>');
 
       renderPreviewHeader(label);
+      state.reportPage = 1;
 
       var table = byId('laporan-preview-table');
       if (table) {
@@ -2253,16 +2397,17 @@
     return '';
   }
 
-  function renderHppRows(items) {
-    var tbody = byId('laporan-hpp-tbody');
-    if (!tbody) return;
-
-    if (!items || !items.length) {
-      tbody.innerHTML = '<tr><td colspan="8" class="muted" style="text-align:center;padding:16px;">Belum ada data HPP untuk entitas ini.</td></tr>';
-      return;
+  function hppInputValue(item, skuRaw, override, hargaAktif) {
+    if (Object.prototype.hasOwnProperty.call(hppDraftMap, skuRaw)) {
+      return String(hppDraftMap[skuRaw]);
     }
+    if (override > 0) return String(Math.round(override));
+    if (hargaAktif > 0) return String(Math.round(hargaAktif));
+    return '';
+  }
 
-    tbody.innerHTML = items.map(function (item) {
+  function hppRowsMarkup(items) {
+    return (Array.isArray(items) ? items : []).map(function (item, index) {
       var skuRaw = String(item.Kode_SKU || item.kodeSku || '').trim();
       var sku = escapeHtml(skuRaw);
       var nama = escapeHtml(item.Nama_Barang || item.namaBarang || lookupMasterNamaBarang_(skuRaw) || '-');
@@ -2273,9 +2418,9 @@
       var override = toNumber(item.Harga_HPP_Override != null ? item.Harga_HPP_Override : item.hargaHppOverride);
       var nilai = toNumber(item.Nilai_Persediaan != null ? item.Nilai_Persediaan : item.nilaiPersediaan);
       var status = escapeHtml(item.Status || item.status || '-');
-      var inputValue = override > 0 ? String(Math.round(override)) : (hargaAktif > 0 ? String(Math.round(hargaAktif)) : '');
+      var inputValue = hppInputValue(item, skuRaw, override, hargaAktif);
 
-      return '<tr data-sku="' + sku + '">' +
+      return '<tr data-hpp-row="' + index + '" data-sku="' + sku + '">' +
         '<td>' + sku + '</td>' +
         '<td>' + nama + '</td>' +
         '<td class="num">' + escapeHtml(String(qtyTotal)) + '</td>' +
@@ -2286,6 +2431,61 @@
         '<td><button type="button" class="btn btn--ghost btn--sm" data-hpp-save="' + sku + '">Simpan HPP</button></td>' +
       '</tr>';
     }).join('');
+  }
+
+  function applyHppPage(items) {
+    var list = Array.isArray(items) ? items : [];
+    var tbody = byId('laporan-hpp-tbody');
+    var container = byId('laporan-hpp-pagination');
+    var meta = paginateWithUi(list, state.hppPage, state.hppPageSize);
+    state.hppPage = meta.page;
+    state.hppPageSize = meta.pageSize;
+
+    if (tbody && typeof tbody.querySelectorAll === 'function') {
+      var rows = tbody.querySelectorAll('tr[data-hpp-row]');
+      var start = meta.start - 1;
+      var end = meta.end;
+      Array.prototype.forEach.call(rows, function (row, index) {
+        setRowPaged(row, index < start || index >= end);
+      });
+    }
+
+    renderPaginationWithUi(container, meta, { label: 'SKU' });
+  }
+
+  function bindHppPagination() {
+    var container = byId('laporan-hpp-pagination');
+    if (!container) return;
+    bindPaginationWithUi(container, {
+      onPageChange: function (page) {
+        state.hppPage = page;
+        applyHppPage(state.hppItems);
+      },
+      onPageSizeChange: function (size) {
+        state.hppPageSize = size;
+        state.hppPage = 1;
+        applyHppPage(state.hppItems);
+      }
+    });
+  }
+
+  function renderHppRows(items) {
+    var tbody = byId('laporan-hpp-tbody');
+    if (!tbody) return;
+
+    var list = Array.isArray(items) ? items : [];
+    state.hppItems = list;
+    WMS.laporan._lastHppItems = list;
+
+    if (!list.length) {
+      tbody.innerHTML = '<tr><td colspan="8" class="muted" style="text-align:center;padding:16px;">Belum ada data HPP untuk entitas ini.</td></tr>';
+      renderPaginationWithUi(byId('laporan-hpp-pagination'), { total: 0 }, { label: 'SKU' });
+      return;
+    }
+
+    tbody.innerHTML = hppRowsMarkup(list);
+    bindHppPagination();
+    applyHppPage(list);
   }
 
   WMS.laporan.muatMasterHpp = async function () {
@@ -2300,6 +2500,8 @@
     try {
       var result = await requestApi('HPP_LIST', { entitas: entity });
       var items = Array.isArray(result && result.items) ? result.items : (Array.isArray(result) ? result : []);
+      state.hppPage = 1;
+      hppDraftMap = {};
       renderHppRows(items);
       var subtitle = byId('laporan-hpp-subtitle');
       if (subtitle) subtitle.textContent = 'Kelola HPP FIFO aktif dan saldo awal untuk entitas ' + entity + '.';
@@ -2347,30 +2549,55 @@
   };
 
   async function simpanHppSku(kodeSku) {
-    var input = byId('laporan-hpp-tbody') ? byId('laporan-hpp-tbody').querySelector('[data-hpp-input="' + CSS.escape(String(kodeSku)) + '"]') : null;
+    var skuKey = String(kodeSku || '').trim();
+    var input = byId('laporan-hpp-tbody') ? byId('laporan-hpp-tbody').querySelector('[data-hpp-input="' + CSS.escape(skuKey) + '"]') : null;
     // CSS.escape may not exist in old env; fallback
     if (!input && byId('laporan-hpp-tbody')) {
       var inputs = byId('laporan-hpp-tbody').querySelectorAll('[data-hpp-input]');
       Array.prototype.forEach.call(inputs, function (el) {
-        if (String(el.getAttribute('data-hpp-input') || '') === String(kodeSku)) input = el;
+        if (String(el.getAttribute('data-hpp-input') || '') === skuKey) input = el;
       });
     }
-    var harga = input ? toNumber(input.value) : NaN;
-    if (!(harga >= 0) || !String(kodeSku || '').trim()) {
+    var harga = input
+      ? toNumber(input.value)
+      : toNumber(Object.prototype.hasOwnProperty.call(hppDraftMap, skuKey) ? hppDraftMap[skuKey] : NaN);
+    if (!(harga >= 0) || !skuKey) {
       toast('Harga HPP tidak valid.', 'warning');
       return;
     }
-    setHppStatus('Menyimpan HPP ' + kodeSku + '...', false);
+    setHppStatus('Menyimpan HPP ' + skuKey + '...', false);
     await requestApi('HPP_UPSERT', {
       entitas: resolveSelectedEntity(),
-      kodeSku: kodeSku,
+      kodeSku: skuKey,
       hargaHpp: harga,
       hargaHppOverride: harga,
       pakaiOverride: true,
       updateOpeningLayer: true
     });
-    toast('HPP ' + kodeSku + ' berhasil disimpan.', 'success');
+    delete hppDraftMap[skuKey];
+    toast('HPP ' + skuKey + ' berhasil disimpan.', 'success');
     await WMS.laporan.muatMasterHpp();
+  }
+
+  function bindReportFilterReset() {
+    if (state.reportFilterBound) return;
+    state.reportFilterBound = true;
+
+    function resetReportPage() {
+      state.reportPage = 1;
+      // Jika data sudah dimuat, cukup geser tampilan halaman tanpa memuat ulang API.
+      if (state.reportLoaded && Array.isArray(state.reportItems) && state.reportItems.length) {
+        applyReportPage(state.reportItems);
+      }
+    }
+
+    ['laporan-dari', 'laporan-sampai', 'laporan-filter-sku', 'laporan-produk', 'laporan-periode', 'laporan-periode-select'].forEach(function (id) {
+      var el = byId(id);
+      if (!el || el.__reportPageBound) return;
+      el.__reportPageBound = true;
+      el.addEventListener('change', resetReportPage);
+      el.addEventListener('input', resetReportPage);
+    });
   }
 
   function bindHppModal() {
@@ -2411,6 +2638,12 @@
     var tbody = byId('laporan-hpp-tbody');
     if (tbody && tbody.getAttribute('data-bound') !== '1') {
       tbody.setAttribute('data-bound', '1');
+      tbody.addEventListener('input', function (event) {
+        var input = event.target && event.target.closest ? event.target.closest('[data-hpp-input]') : null;
+        if (!input) return;
+        var sku = String(input.getAttribute('data-hpp-input') || '');
+        if (sku) hppDraftMap[sku] = String(input.value);
+      });
       tbody.addEventListener('click', function (event) {
         var btn = event.target && event.target.closest ? event.target.closest('[data-hpp-save]') : null;
         if (!btn) return;
@@ -2562,6 +2795,7 @@
     bindModalClose();
     bindWhatsAppUi();
     bindHppModal();
+    bindReportFilterReset();
     bindReportMenu();
     syncEntitySwitch();
 
@@ -2597,6 +2831,10 @@
     state.root = null;
     state.loaded = false;
     state.data = [];
+    state.reportItems = [];
+    state.reportPage = 1;
+    state.reportLoaded = false;
+    state.reportFilterBound = false;
   };
 
   WMS.laporan.syncShellEntity = syncEntityContextFromShell;
@@ -2619,7 +2857,16 @@
     parseDetailJson: parseDetailJson,
     buildWhatsAppText: buildWhatsAppText,
     normalizeWhatsAppPhone: normalizeWhatsAppPhone,
-    buildKpiMetrics: buildKpiMetrics
+    buildKpiMetrics: buildKpiMetrics,
+    renderTable: renderTable,
+    getState: function () { return state; },
+    getExportItems: reportExportItems,
+    setReportData: function (items) { state.data = Array.isArray(items) ? items : []; },
+    hppRowsMarkup: hppRowsMarkup,
+    renderHppRows: renderHppRows,
+    setHppDraft: function (sku, value) { hppDraftMap[String(sku || '').trim()] = String(value == null ? '' : value); },
+    getHppDraftMap: function () { return hppDraftMap; },
+    clearHppDraft: function () { hppDraftMap = {}; }
   };
 
   /* ========================================================================

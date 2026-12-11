@@ -61,7 +61,7 @@ function loadOpname(options) {
     console: { log() {}, error() {}, warn() {} },
     WMS: {
       ui: {
-        DEFAULT_PAGE_SIZE: 25,
+        DEFAULT_PAGE_SIZE: 10,
         ICONS: { refresh: 'R', lock: 'L', alert: 'A' },
         esc(value) { return String(value == null ? '' : value); },
         num(value) { return Number(value) || 0; },
@@ -75,7 +75,7 @@ function loadOpname(options) {
         tableErrorRow() { return 'ERROR'; },
         paginate(items, page, pageSize) {
           const list = Array.isArray(items) ? items : [];
-          const size = Number(pageSize) || 25;
+          const size = Number(pageSize) || 10;
           const totalPages = Math.max(1, Math.ceil(list.length / size));
           const current = Math.min(Math.max(1, Number(page) || 1), totalPages);
           const start = (current - 1) * size;

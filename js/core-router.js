@@ -620,8 +620,8 @@
    * agar browser tidak membuat ratusan/ribuan elemen <tr> sekaligus.
    */
   ui.TABLE_PAGE_SIZE = 100;
-  ui.DEFAULT_PAGE_SIZE = 25;
-  ui.PAGE_SIZE_OPTIONS = [15, 25, 50, 100];
+  ui.DEFAULT_PAGE_SIZE = 10;
+  ui.PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 
   /**
    * Menunda eksekusi fungsi sampai input berhenti selama `wait` milidetik.
@@ -722,19 +722,21 @@
     }
 
     var sizeOptions = ui.PAGE_SIZE_OPTIONS.map(function (size) {
-      return '<option value="' + size + '"' + (Number(pageSize) === size ? ' selected' : '') + '>' + size + ' / halaman</option>';
+      return '<option value="' + size + '"' + (Number(pageSize) === size ? ' selected' : '') + '>' + size + ' / hal.</option>';
     }).join('');
 
     container.innerHTML =
-      '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;">' +
-        '<div class="muted" style="font-size:12px;">Menampilkan ' + start + '-' + end + ' dari ' + total + ' ' + esc(label) + ' (Halaman ' + page + ' dari ' + totalPages + ')</div>' +
-        '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">' +
-          '<button type="button" class="btn btn--ghost btn--sm" data-page="1"' + (page <= 1 ? ' disabled' : '') + '>&laquo; Awal</button>' +
-          '<button type="button" class="btn btn--ghost btn--sm" data-page="' + (page - 1) + '"' + (page <= 1 ? ' disabled' : '') + '>&lsaquo; Sebelumnya</button>' +
+      '<div class="pagination">' +
+        '<div class="pagination__meta" aria-live="polite" title="Paginasi ' + esc(label) + '">' +
+          start + '&ndash;' + end + ' dari ' + total +
+        '</div>' +
+        '<div class="pagination__controls">' +
+          '<button type="button" class="btn btn--ghost btn--sm" data-page="1" aria-label="Halaman pertama"' + (page <= 1 ? ' disabled' : '') + '>&laquo;</button>' +
+          '<button type="button" class="btn btn--ghost btn--sm" data-page="' + (page - 1) + '" aria-label="Halaman sebelumnya"' + (page <= 1 ? ' disabled' : '') + '>&lsaquo;</button>' +
           pageButtons +
-          '<button type="button" class="btn btn--ghost btn--sm" data-page="' + (page + 1) + '"' + (page >= totalPages ? ' disabled' : '') + '>Berikutnya &rsaquo;</button>' +
-          '<button type="button" class="btn btn--ghost btn--sm" data-page="' + totalPages + '"' + (page >= totalPages ? ' disabled' : '') + '>Akhir &raquo;</button>' +
-          '<select class="select select--sm" data-page-size aria-label="Jumlah baris per halaman" style="width:auto;min-width:120px;">' + sizeOptions + '</select>' +
+          '<button type="button" class="btn btn--ghost btn--sm" data-page="' + (page + 1) + '" aria-label="Halaman berikutnya"' + (page >= totalPages ? ' disabled' : '') + '>&rsaquo;</button>' +
+          '<button type="button" class="btn btn--ghost btn--sm" data-page="' + totalPages + '" aria-label="Halaman terakhir"' + (page >= totalPages ? ' disabled' : '') + '>&raquo;</button>' +
+          '<select class="select select--sm pagination__size" data-page-size aria-label="Jumlah baris per halaman">' + sizeOptions + '</select>' +
         '</div>' +
       '</div>';
   };

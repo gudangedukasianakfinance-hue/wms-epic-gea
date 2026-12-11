@@ -40,6 +40,13 @@
   --radius-md: 10px;
   --radius-lg: 14px;
   --radius-xl: 18px;
+  /* Token density modern-minimalis (tidak mengubah palet warna) */
+  --space-page-y: 20px;
+  --space-section: 14px;
+  --card-pad: 16px;
+  --table-cell-y: 9px;
+  --table-cell-x: 12px;
+  --radius-card: 14px;
   --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
   --shadow-sm: 0 4px 14px -8px rgba(15, 23, 42, 0.16);
   --shadow-md: 0 18px 40px -28px rgba(15, 23, 42, 0.4);
@@ -646,7 +653,7 @@ svg {
   width: 100%;
   max-width: 1560px;
   margin: 0 auto;
-  padding: 26px clamp(18px, 3vw, 36px) 44px;
+  padding: var(--space-page-y) clamp(18px, 3vw, 36px) 32px;
 }
 
 .app-footer {
@@ -1114,7 +1121,7 @@ body.auth-gate {
   justify-content: space-between;
   gap: 14px;
   flex-wrap: wrap;
-  padding: 15px 18px;
+  padding: 13px var(--card-pad);
   border-bottom: 1px solid var(--border);
 }
 
@@ -1131,7 +1138,7 @@ body.auth-gate {
 }
 
 .card__body {
-  padding: 18px;
+  padding: var(--card-pad);
 }
 
 .module-head {
@@ -1165,16 +1172,16 @@ body.auth-gate {
 
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(178px, 1fr));
-  gap: 13px;
-  margin: 18px 0;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  margin: var(--space-section) 0;
 }
 
 .stat-card {
   position: relative;
-  padding: 15px 16px;
+  padding: 13px 14px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-card);
   background: var(--surface);
   box-shadow: var(--shadow-xs);
   overflow: hidden;
@@ -1196,10 +1203,10 @@ body.auth-gate {
 
 .stat-card__value {
   display: block;
-  margin-top: 5px;
-  font-size: 25px;
+  margin-top: 4px;
+  font-size: 22px;
   font-weight: 700;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.02em;
   line-height: 1.1;
   color: #0f172a;
   font-variant-numeric: tabular-nums;
@@ -1290,9 +1297,20 @@ body.auth-gate {
   align-items: center;
   gap: 9px;
   flex-wrap: wrap;
-  padding: 12px 16px;
+  padding: 12px var(--card-pad);
   border-bottom: 1px solid var(--border);
   background: var(--surface);
+}
+
+/* Samakan tinggi kontrol filter agar baris toolbar rapi sejajar. */
+.toolbar .input,
+.toolbar .select,
+.toolbar .btn {
+  min-height: 38px;
+}
+
+.toolbar .search-field .input {
+  min-height: 38px;
 }
 
 .toolbar__spacer {
@@ -1329,20 +1347,20 @@ body.auth-gate {
   position: sticky;
   top: 0;
   z-index: 1;
-  padding: 10px 14px;
+  padding: var(--table-cell-y) var(--table-cell-x);
   background: var(--surface-muted);
   border-bottom: 1px solid var(--border);
   color: #475569;
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   text-align: left;
   white-space: nowrap;
 }
 
 .data-table tbody td {
-  padding: 11px 14px;
+  padding: var(--table-cell-y) var(--table-cell-x);
   border-bottom: 1px solid #f1f5f9;
   vertical-align: middle;
 }
@@ -1352,7 +1370,7 @@ body.auth-gate {
 }
 
 .data-table tbody tr[data-row]:hover {
-  background: #f8fafc;
+  background: var(--surface-muted);
 }
 
 .data-table tbody tr[data-row][data-kartu-sku] {
@@ -1428,11 +1446,19 @@ body.auth-gate {
 }
 
 .data-table--compact thead th {
-  padding: 9px 10px;
+  padding: 8px 10px;
 }
 
 .data-table--compact tbody td {
-  padding: 9px 10px;
+  padding: 8px 10px;
+}
+
+/* Tabel padat untuk modal / panel rincian. */
+.table--dense thead th,
+.table--dense tbody td,
+.data-table.table--dense thead th,
+.data-table.table--dense tbody td {
+  padding: 7px 10px;
 }
 
 .data-table--compact tbody tr[data-row] td:first-child .cell-stack .strong {
@@ -1446,6 +1472,78 @@ body.auth-gate {
 
 .data-table--compact {
   min-width: 760px;
+}
+
+/* Pagination --------------------------------------------------------------- */
+
+.table-pagination {
+  margin-top: 10px;
+}
+
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+
+.pagination__meta {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pagination__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pagination__controls .btn {
+  min-height: 34px;
+  min-width: 34px;
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+.pagination__controls .btn.is-active {
+  border-color: var(--primary-color);
+  background: var(--primary-color);
+  color: #ffffff;
+  box-shadow: none;
+}
+
+.pagination__controls .btn.is-active:hover {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+  color: #ffffff;
+}
+
+.pagination__size {
+  width: auto;
+  min-width: 112px;
+  min-height: 34px;
+}
+
+@media (max-width: 640px) {
+  .pagination {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .pagination__controls {
+    width: 100%;
+  }
+
+  .pagination__size {
+    margin-left: auto;
+  }
 }
 
 /* Skeleton & state --------------------------------------------------------- */
@@ -2774,6 +2872,13 @@ body.auth-gate {
 
   .toolbar .select--sm {
     flex: 1 1 auto;
+  }
+
+  .toolbar .input,
+  .toolbar .select,
+  .toolbar .btn,
+  .toolbar .search-field .input {
+    min-height: 36px;
   }
 
   .modal-backdrop {

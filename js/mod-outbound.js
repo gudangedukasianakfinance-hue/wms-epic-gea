@@ -10,7 +10,7 @@
 
   var ui = WMS.ui;
   var COLSPAN = 8;
-  var state = { items: [], groups: [], expanded: {}, loaded: false, page: 1, pageSize: (ui.DEFAULT_PAGE_SIZE || 25) };
+  var state = { items: [], groups: [], expanded: {}, loaded: false, page: 1, pageSize: (ui.DEFAULT_PAGE_SIZE || 10) };
   var panel = null;
   var loadGen = 0;
   var activeStatusTab = 'PICKED';
@@ -385,6 +385,7 @@
             '<tbody id="outlet-leadtime-body">' + ui.tableLoadingRow(4, 4) + '</tbody>' +
           '</table>' +
         '</div>' +
+        '<div id="outlet-leadtime-pagination" class="table-pagination"></div>' +
         '<div class="confirm-panel">' + ui.ICONS.info +
           '<span>Lead time dihitung dalam hari kalender: <strong>Target Tiba = tanggal dispatch + lead time</strong>. ' +
           'Perubahan master hanya memengaruhi dispatch berikutnya — gunakan <strong>Hitung Ulang OTD Semua Order</strong> untuk menyelaraskan order yang sudah ada.</span>' +
@@ -408,9 +409,12 @@
         var listBody = modal.querySelector('#outlet-leadtime-body');
         var searchInput = modal.querySelector('#outlet-leadtime-search');
         var countEl = modal.querySelector('#outlet-leadtime-count');
+        var paginationEl = modal.querySelector('#outlet-leadtime-pagination');
         var recalcButton = modal.querySelector('[data-action="recalc-otd"]');
         var reloadButton = modal.querySelector('[data-action="reload-outlets"]');
         var createSubmit = modal.querySelector('#outlet-create-form [data-submit]');
+        var outletPage = 1;
+        var outletPageSize = Math.max(1, Number(ui.DEFAULT_PAGE_SIZE) || 10);
 
         function findOutlet(id) {
           var key = String(id == null ? '' : id).trim().toUpperCase();
@@ -420,21 +424,42 @@
           }) || null;
         }
 
-        function applyOutletFilter() {
+        function outletRows() {
+          return listBody
+            ? Array.prototype.slice.call(listBody.querySelectorAll('tr[data-outlet-row]'))
+            : [];
+        }
+
+        function renderOutletPage() {
           if (!listBody) return;
 
-          var query = String(searchInput && searchInput.value || '').trim().toLowerCase();
-          var visible = 0;
+          var rows = outletRows();
+          var matched = rows.filter(function (row) { return row.__matches !== false; });
+          var meta = ui.paginate(matched, outletPage, outletPageSize);
+          outletPage = meta.page;
+          outletPageSize = meta.pageSize;
 
-          listBody.querySelectorAll('tr[data-outlet-row]').forEach(function (row) {
-            var show = !query || String(row.getAttribute('data-search') || '').indexOf(query) !== -1;
-            row.hidden = !show;
-            if (show) visible++;
+          rows.forEach(function (row) {
+            row.hidden = matched.indexOf(row) === -1 || meta.items.indexOf(row) === -1;
           });
 
           var emptyRow = listBody.querySelector('[data-empty-row]');
-          if (emptyRow) emptyRow.hidden = visible > 0;
-          if (countEl) countEl.textContent = visible + ' outlet';
+          if (emptyRow) emptyRow.hidden = matched.length > 0;
+          if (countEl) countEl.textContent = matched.length + ' outlet';
+          if (paginationEl) ui.renderPagination(paginationEl, meta, { label: 'outlet' });
+        }
+
+        function applyOutletFilter(resetPage) {
+          if (!listBody) return;
+
+          var query = String(searchInput && searchInput.value || '').trim().toLowerCase();
+
+          outletRows().forEach(function (row) {
+            row.__matches = !query || String(row.getAttribute('data-search') || '').indexOf(query) !== -1;
+          });
+
+          if (resetPage === true) outletPage = 1;
+          renderOutletPage();
         }
 
         function renderOutletRows() {
@@ -464,7 +489,7 @@
             '<tr class="table-state" data-empty-row hidden><td colspan="4">' +
               ui.emptyState('Tidak ada outlet', 'Ubah kata kunci pencarian.') +
             '</td></tr>';
-          applyOutletFilter();
+          applyOutletFilter(true);
         }
 
         async function loadOutletList() {
@@ -485,6 +510,10 @@
               return;
             }
             listBody.innerHTML = ui.tableErrorRow(4, (error && error.message) || 'Daftar outlet gagal dimuat.');
+            if (paginationEl) {
+              paginationEl.innerHTML = '';
+              paginationEl.hidden = true;
+            }
             ui.bindRetry(listBody, loadOutletList);
           }
         }
@@ -556,7 +585,21 @@
           });
         }
 
-        if (searchInput) searchInput.addEventListener('input', ui.debounce(applyOutletFilter, 300));
+        if (searchInput) searchInput.addEventListener('input', ui.debounce(function () { applyOutletFilter(true); }, 300));
+
+        if (paginationEl) {
+          ui.bindPagination(paginationEl, {
+            onPageChange: function (page) {
+              outletPage = page;
+              renderOutletPage();
+            },
+            onPageSizeChange: function (size) {
+              outletPageSize = size;
+              outletPage = 1;
+              renderOutletPage();
+            }
+          });
+        }
 
         if (createForm) {
           createForm.addEventListener('submit', async function (event) {

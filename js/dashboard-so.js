@@ -46,6 +46,13 @@
   var selected = null;
   var postLogs = [];
   var postSku = '';
+  var sessionsPage = 1;
+  var sessionsPageSize = 10;
+  var postPage = 1;
+  var postPageSize = 10;
+  var dialogPage = 1;
+  var dialogPageSize = 10;
+  var dialogLines = [];
   var $ = function (id) { return document.getElementById(id); };
   function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) { return ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' })[c]; }); }
   function number(value) { return Number(value) || 0; }
@@ -139,9 +146,12 @@
 
     if (!shown.length) {
       container.innerHTML = '<div class="empty">Belum ada transaksi outbound setelah waktu hitung fisik SO.</div>';
+      var emptyPager = $('so-post-pagination');
+      if (emptyPager) { emptyPager.innerHTML = ''; emptyPager.hidden = true; }
       return;
     }
 
+    var globalGroupIndex = 0;
     container.innerHTML = entities.map(function (entity) {
       var logs = shown.filter(function (log) { return postEntity(log) === entity; });
       if (!logs.length) return '';
@@ -149,6 +159,7 @@
       var groups = buildPostGroups(logs);
       var totalEntityQty = groups.reduce(function (sum, group) { return sum + group.qty; }, 0);
       var rows = groups.map(function (group, groupIndex) {
+        var pageIndex = globalGroupIndex++;
         var token = entity + '-' + groupIndex;
         var detailRows = group.logs.map(function (log) {
           return '<tr><td>' + esc(log.Kode_SKU || '—') + '</td>' +
@@ -160,7 +171,7 @@
         var idInfo = fmt(group.ids.length) + ' ID Outbound' +
           (group.ids.length > 1 ? ': ' + esc(group.ids.join(', ')) : '');
 
-        return '<tr class="post-group-row">' +
+        return '<tr class="post-group-row" data-post-group-index="' + pageIndex + '">' +
           '<td>' + esc(group.date || '—') + '</td>' +
           '<td><strong>' + esc(group.key) + '</strong><div class="muted">' + idInfo + '</div></td>' +
           '<td>' + esc(group.outlets.join(', ') || '—') + '</td>' +
@@ -168,7 +179,7 @@
           '<td>' + fmt(group.skus.length) + ' SKU</td>' +
           '<td class="num"><strong>−' + fmt(group.qty) + ' unit</strong></td>' +
           '<td><button type="button" class="btn btn--ghost btn--sm post-toggle" data-post-detail="' + esc(token) + '">Lihat Rincian</button></td></tr>' +
-          '<tr class="post-detail" data-post-detail-row="' + esc(token) + '" hidden><td colspan="7"><div class="post-detail__wrap">' +
+          '<tr class="post-detail" data-post-detail-row="' + esc(token) + '" data-post-group-index="' + pageIndex + '" hidden><td colspan="7"><div class="post-detail__wrap">' +
           '<p class="post-detail__title">Rincian SKU · ' + esc(group.key) + '</p><div style="overflow:auto"><table class="so-table">' +
           '<thead><tr><th>Kode SKU</th><th>Nama Barang</th><th>ID Outbound</th><th class="num">Qty Keluar</th><th>Keterangan Potongan</th></tr></thead>' +
           '<tbody>' + detailRows + '</tbody></table></div></div></td></tr>';
@@ -181,6 +192,34 @@
         '<div style="overflow:auto"><table class="so-table"><thead><tr><th>TANGGAL / WAKTU</th><th>NO. PR / DO</th><th>TUJUAN OUTLET</th><th>STATUS</th><th>RINGKASAN ITEM</th><th class="num">TOTAL QTY KELUAR</th><th>RINCIAN</th></tr></thead>' +
         '<tbody>' + rows + '</tbody></table></div></div>';
     }).filter(Boolean).join('');
+
+    applyPostPage(globalGroupIndex);
+  }
+
+  function applyPostPage(total) {
+    var container = $('post-count-groups');
+    if (!container) return;
+    var count = typeof total === 'number' ? total : container.querySelectorAll('.post-group-row').length;
+    var meta = WMS.ui.paginate(new Array(count), postPage, postPageSize);
+    postPage = meta.page;
+    postPageSize = meta.pageSize;
+    var start = meta.start - 1;
+    var end = meta.end;
+
+    container.querySelectorAll('[data-post-group-index]').forEach(function (row) {
+      var index = Number(row.getAttribute('data-post-group-index'));
+      row.classList.toggle('so-paged-out', count === 0 || index < start || index >= end);
+    });
+
+    // Sembunyikan judul entitas bila seluruh grupnya berada di halaman lain.
+    container.querySelectorAll('.post-entity').forEach(function (section) {
+      var visible = Array.prototype.some.call(section.querySelectorAll('.post-group-row'), function (row) {
+        return !row.classList.contains('so-paged-out');
+      });
+      section.classList.toggle('so-paged-out', !visible);
+    });
+
+    WMS.ui.renderPagination($('so-post-pagination'), meta, { label: 'grup' });
   }
   function setAllPostDetails(open) {
     var container = $('post-count-groups');
@@ -246,13 +285,17 @@
       var accuracy = total ? good * 100 / total : 0;
       $('compare-' + entity.toLowerCase()).innerHTML = '<strong>' + accuracy.toFixed(1) + '%</strong><span>Akurasi · ' + fmt(group.reduce(function (sum, r) { return sum + number(r.Total_SKU_Selisih); }, 0)) + ' SKU selisih</span><i style="width:' + Math.min(100, accuracy) + '%"></i>';
     });
-    $('sessions-body').innerHTML = rows.length ? rows.map(function (r, i) {
+    var sessionsMeta = WMS.ui.paginate(rows, sessionsPage, sessionsPageSize);
+    sessionsPage = sessionsMeta.page;
+    sessionsPageSize = sessionsMeta.pageSize;
+    $('sessions-body').innerHTML = sessionsMeta.items.length ? sessionsMeta.items.map(function (r) {
       var index = items.indexOf(r);
       return '<tr data-index="' + index + '"><td>' + esc(r.Entitas === 'EPIC' ? 'CV EPIC' : 'PT GEA') + '</td><td>' + esc(r.Jenis_SO || '—') + '</td><td>' + esc(r.Periode_SO || '—') + '</td><td>' + esc(r.Tanggal_SO || '—') + '</td><td class="num">' + fmt(r.Total_SKU_Dihitung) + '</td><td class="num">' + fmt(r.Total_SKU_Selisih) + '</td><td>' + Number(r.Akurasi_Persen || 0).toFixed(1) + '%</td><td><span class="so-status so-status--' + esc(String(r.Status_Sesi || '').toLowerCase()) + '">' + esc(r.Status_Sesi || '—') + '</span></td>' +
         '<td class="actions-cell">' + (canCancelSession(r)
           ? '<button type="button" class="btn btn--danger-ghost btn--sm" data-cancel-session="' + index + '">Batalkan Perintah</button>'
           : '—') + '</td></tr>';
     }).join('') : '<tr><td colspan="9" class="empty">Tidak ada sesi sesuai filter.</td></tr>';
+    WMS.ui.renderPagination($('so-sessions-pagination'), sessionsMeta, { label: 'sesi' });
   }
   async function load() {
     $('reload').disabled = true; $('load-state').textContent = 'Memuat data terbaru…';
@@ -279,15 +322,34 @@
     } catch (e) { $('load-state').textContent = e.message || 'Gagal memuat rekap.'; }
     finally { $('reload').disabled = false; }
   }
+  function applyDialogPage() {
+    var body = $('detail-body');
+    var meta = WMS.ui.paginate(dialogLines, dialogPage, dialogPageSize);
+    dialogPage = meta.page;
+    dialogPageSize = meta.pageSize;
+    var start = meta.start - 1;
+    var end = meta.end;
+
+    if (body && body.querySelectorAll) {
+      body.querySelectorAll('tr[data-detail-index]').forEach(function (row, index) {
+        row.classList.toggle('so-paged-out', index < start || index >= end);
+      });
+    }
+
+    WMS.ui.renderPagination($('so-dialog-pagination'), meta, { label: 'item' });
+  }
+
   function openDetail(item) {
     selected = item;
     var lines = details(item);
+    dialogLines = lines;
+    dialogPage = 1;
     $('dialog-title').textContent = (item.Entitas === 'EPIC' ? 'CV EPIC' : 'PT GEA') + ' · ' + item.ID_Sesi_SO;
     $('dialog-meta').textContent = (item.Jenis_SO || 'SO') + ' · ' + (item.Periode_SO || '') + ' · ' + (item.Status_Sesi || '');
-    $('detail-body').innerHTML = lines.length ? lines.map(function (x) {
+    $('detail-body').innerHTML = lines.length ? lines.map(function (x, index) {
       var picked = number(x.qtyPickedBerjalan);
       var awal = x.stokSistemAwal !== undefined && x.stokSistemAwal !== null ? x.stokSistemAwal : x.stokSistem;
-      return '<tr><td>' + esc(x.kodeSku) + '</td><td>' + esc(x.namaBarang || x.kodeSku || '—') + '</td>' +
+      return '<tr data-detail-index="' + index + '"><td>' + esc(x.kodeSku) + '</td><td>' + esc(x.namaBarang || x.kodeSku || '—') + '</td>' +
         '<td class="num">' + fmt(awal) + '</td>' +
         '<td class="num">' + (picked > 0
           ? '<button type="button" class="btn btn--ghost btn--sm" style="cursor:pointer" title="' + esc((x.postCountTransactions || []).map(function (log) { return [log.Tanggal_Transaksi, log.ID_Outbound, log.Kode_SKU, log.Qty].join(' · '); }).join('\n')) + '" data-post-sku="' + esc(x.kodeSku) + '">−' + fmt(picked) + '</button>'
@@ -295,6 +357,7 @@
         '<td class="num">' + fmt(x.stokSistem) + '</td><td class="num">' + fmt(x.stokFisik) + '</td>' +
         '<td class="num">' + fmt(x.selisih) + '</td></tr>';
     }).join('') : '<tr><td colspan="7" class="empty">Tidak ada item pada sesi SO ini.</td></tr>';
+    applyDialogPage();
     var canDecide = ['SUPERVISOR','HOD'].indexOf(String(role||'').toUpperCase().replace(/^SPV$/, 'SUPERVISOR')) >= 0 && item.Status_Sesi === 'PENDING_APPROVAL';
     $('decision-actions').hidden = !canDecide;
     $('detail-dialog').hidden = false;
@@ -353,10 +416,24 @@
   $('back').href = operationalPage();
   ['filter-entity','filter-type','filter-period','filter-status'].forEach(function (id) {
     $(id).addEventListener('change', function () {
+      sessionsPage = 1;
+      if (id === 'filter-entity') postPage = 1;
       render();
       if (id === 'filter-period') updatePeriodInfo();
       if (id === 'filter-entity') renderPostLogs();
     });
+  });
+  WMS.ui.bindPagination($('so-sessions-pagination'), {
+    onPageChange: function (page) { sessionsPage = page; render(); },
+    onPageSizeChange: function (size) { sessionsPageSize = size; sessionsPage = 1; render(); }
+  });
+  WMS.ui.bindPagination($('so-post-pagination'), {
+    onPageChange: function (page) { postPage = page; applyPostPage(); },
+    onPageSizeChange: function (size) { postPageSize = size; postPage = 1; applyPostPage(); }
+  });
+  WMS.ui.bindPagination($('so-dialog-pagination'), {
+    onPageChange: function (page) { dialogPage = page; applyDialogPage(); },
+    onPageSizeChange: function (size) { dialogPageSize = size; dialogPage = 1; applyDialogPage(); }
   });
   $('sessions-body').addEventListener('click', function (e) {
     var cancelBtn = e.target.closest ? e.target.closest('[data-cancel-session]') : null;
@@ -369,7 +446,7 @@
     if (row) openDetail(items[Number(row.getAttribute('data-index'))]);
   });
   $('dialog-close').addEventListener('click', function () { $('detail-dialog').hidden = true; });
-  $('post-filter-sku').addEventListener('change', function () { postSku = this.value || ''; renderPostLogs(); });
+  $('post-filter-sku').addEventListener('change', function () { postSku = this.value || ''; postPage = 1; renderPostLogs(); });
   $('post-count-groups').addEventListener('click', function (e) {
     var button = e.target.closest ? e.target.closest('[data-post-detail]') : null;
     if (!button) return;
@@ -385,6 +462,7 @@
     var button = e.target.closest ? e.target.closest('[data-post-sku]') : null;
     if (!button) return;
     postSku = button.getAttribute('data-post-sku') || '';
+    postPage = 1;
     renderPostLogs();
     $('detail-dialog').hidden = true;
     var panel = $('post-count-panel');
