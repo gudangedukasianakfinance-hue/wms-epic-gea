@@ -291,7 +291,7 @@
           '<div><h3>Daftar Pengajuan</h3><p>Satu baris mewakili satu nomor dokumen beserta rincian item di dalamnya.</p></div>' +
           '<span class="pill" id="procurement-count">0 dokumen</span>' +
         '</div>' +
-        '<div class="toolbar">' +
+        '<div class="toolbar toolbar--inline">' +
           ui.searchField('procurement-search', 'Cari nomor dokumen, perihal, supplier…') +
           '<select id="procurement-filter" class="select select--sm" aria-label="Filter status pengajuan">' +
             '<option value="">Semua status</option>' +
@@ -300,12 +300,11 @@
             '<option value="REJECTED">Ditolak</option>' +
             '<option value="CANCELLED">Dibatalkan (Cancelled)</option>' +
           '</select>' +
-          '<input type="date" id="procurement-date-from" class="input input--sm" aria-label="Dari Tanggal pengajuan" title="Dari Tanggal">' +
-          '<input type="date" id="procurement-date-to" class="input input--sm" aria-label="Sampai Tanggal pengajuan" title="Sampai Tanggal">' +
-          '<button type="button" id="procurement-date-reset" class="btn btn--ghost btn--sm">Semua</button>' +
-          '<span class="toolbar__spacer"></span>' +
-          '<span class="toolbar__note">Sumber: <code>Pengajuan_Order</code></span>' +
-        '</div>' +
+          '<div class="date-range-group">' +
+            '<label class="date-range-field"><span class="date-range-field__label">Dari</span><input type="date" id="procurement-date-from" class="input input--sm" aria-label="Dari Tanggal pengajuan" title="Dari Tanggal"></label>' +
+            '<label class="date-range-field"><span class="date-range-field__label">Sampai</span><input type="date" id="procurement-date-to" class="input input--sm" aria-label="Sampai Tanggal pengajuan" title="Sampai Tanggal"></label>' +
+            '<button type="button" id="procurement-date-reset" class="btn btn--ghost btn--sm">Semua</button>' +
+          '</div>' +        '</div>' +
         '<div class="table-wrap">' +
           '<table class="data-table" id="procurement-table">' +
             '<thead><tr>' +
@@ -361,6 +360,7 @@
     var actions = [
       '<button type="button" class="btn btn--ghost btn--sm" data-detail="' + ui.esc(noSurat) + '">Detail</button>'
     ];
+    var more = [];
 
     if (status === 'PENDING_APPROVAL' && canApproveProcurement()) {
       actions.push('<button type="button" class="btn btn--primary btn--sm" data-approve="' + ui.esc(noSurat) + '">Approve</button>');
@@ -369,12 +369,21 @@
 
     if (status === 'APPROVED') {
       actions.push('<button type="button" class="btn btn--primary btn--sm" data-print="' + ui.esc(noSurat) + '">Cetak / Simpan PDF</button>');
-      actions.push('<button type="button" class="btn btn--secondary btn--sm" data-print-noprice="' + ui.esc(noSurat) + '">PDF Tanpa Harga</button>');
-      actions.push('<button type="button" class="btn btn--ghost btn--sm" data-wa="' + ui.esc(noSurat) + '">Kirim via WhatsApp</button>');
+      more.push('<button type="button" class="btn btn--secondary btn--sm" data-print-noprice="' + ui.esc(noSurat) + '">PDF Tanpa Harga</button>');
+      more.push('<button type="button" class="btn btn--ghost btn--sm" data-wa="' + ui.esc(noSurat) + '">Kirim via WhatsApp</button>');
     }
 
     if ((status === 'PENDING_APPROVAL' || status === 'APPROVED') && canCancelProcurement()) {
-      actions.push('<button type="button" class="btn btn--danger btn--sm" data-cancel="' + ui.esc(noSurat) + '">Cancel</button>');
+      more.push('<button type="button" class="btn btn--danger btn--sm" data-cancel="' + ui.esc(noSurat) + '">Cancel</button>');
+    }
+
+    if (more.length) {
+      actions.push(
+        '<div class="action-dropdown">' +
+          '<button type="button" class="btn btn--ghost btn--sm action-dropdown__toggle" data-more-toggle aria-haspopup="true" aria-expanded="false">Lainnya ▾</button>' +
+          '<div class="action-dropdown__menu" role="menu">' + more.join('') + '</div>' +
+        '</div>'
+      );
     }
 
     return '<div class="btn-row" style="justify-content:flex-end">' + actions.join('') + '</div>';
@@ -1875,8 +1884,31 @@
    * Mount & registrasi modul
    * ---------------------------------------------------------------------- */
 
+  function closeMoreMenus(except) {
+    if (!panel) return;
+    panel.querySelectorAll('.action-dropdown.is-open').forEach(function (dd) {
+      if (except && dd === except) return;
+      dd.classList.remove('is-open');
+      var t = dd.querySelector('[data-more-toggle]');
+      if (t) t.setAttribute('aria-expanded', 'false');
+    });
+  }
+
   function onRowAction(event) {
     var target = event.target;
+
+    var moreToggle = target.closest ? target.closest('[data-more-toggle]') : null;
+    if (moreToggle) {
+      var dd = moreToggle.closest('.action-dropdown');
+      var willOpen = !(dd && dd.classList.contains('is-open'));
+      closeMoreMenus(dd);
+      if (dd) {
+        dd.classList.toggle('is-open', willOpen);
+        moreToggle.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      }
+      return;
+    }
+    closeMoreMenus();
 
     var waBtn = target.closest ? target.closest('[data-wa]') : null;
     if (waBtn) {
@@ -1968,6 +2000,11 @@
     if (tbody) tbody.addEventListener('click', function (event) {
       onRowAction(event);
     });
+    if (root && typeof root.addEventListener === 'function') {
+      root.addEventListener('click', function (event) {
+        if (!event.target.closest || !event.target.closest('.action-dropdown')) closeMoreMenus();
+      });
+    }
 
     if (WMS.master && typeof WMS.master.load === 'function') {
       WMS.master.load().catch(function () { /* master opsional saat daftar dimuat */ });

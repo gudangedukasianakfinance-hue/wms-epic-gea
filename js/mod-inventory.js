@@ -104,7 +104,7 @@
             '<div><h3>Rincian Stok</h3><p>Posisi stok terkini per SKU. Klik nama barang untuk membuka Kartu Stok Detail.</p></div>' +
             '<span class="pill" id="stock-count">0 SKU</span>' +
           '</div>' +
-          '<div class="toolbar">' +
+          '<div class="toolbar toolbar--inline">' +
             ui.searchField('stock-search', 'Cari Kode SKU, nama barang, atau lokasi rak...') +
             '<select id="stock-filter" class="form-select">' +
               '<option value="">Semua Status</option>' +
@@ -139,7 +139,7 @@
             '<div><h3>Buku Besar Kartu Stok</h3><p>Setiap baris mencatat Saldo_Awal, Qty_Masuk, Qty_Keluar, dan Saldo_Akhir.</p></div>' +
             '<span class="pill" id="kartu-count">0 mutasi</span>' +
           '</div>' +
-          '<div class="toolbar">' +
+          '<div class="toolbar toolbar--inline">' +
             '<select id="kartu-sku" class="select select--sm" data-sku-select data-sku-all="true" aria-label="Filter SKU kartu stok" style="min-width:240px">' +
               ui.skuSelectOptions('', true, 'Semua SKU') +
             '</select>' +
@@ -151,12 +151,13 @@
               '<option value="TRANSFER">Transfer Antar-Gudang</option>' +
               '<option value="OPNAME">Stock Opname / Adjustment</option>' +
             '</select>' +
-            '<input type="date" id="kartu-dari" class="input input--sm" aria-label="Dari Tanggal kartu stok" title="Dari Tanggal">' +
-            '<input type="date" id="kartu-sampai" class="input input--sm" aria-label="Sampai Tanggal kartu stok" title="Sampai Tanggal">' +
-            '<button type="button" id="kartu-date-reset" class="btn btn--ghost btn--sm">Semua</button>' +
+            '<div class="date-range-group">' +
+              '<label class="date-range-field"><span class="date-range-field__label">Dari</span><input type="date" id="kartu-dari" class="input input--sm" aria-label="Dari Tanggal kartu stok" title="Dari Tanggal"></label>' +
+              '<label class="date-range-field"><span class="date-range-field__label">Sampai</span><input type="date" id="kartu-sampai" class="input input--sm" aria-label="Sampai Tanggal kartu stok" title="Sampai Tanggal"></label>' +
+              '<button type="button" id="kartu-date-reset" class="btn btn--ghost btn--sm">Semua</button>' +
+            '</div>' +
             '<span class="toolbar__spacer"></span>' +
-            '<span class="toolbar__note">Urut kronologis - <code>Kartu_Stok</code> - Tanpa filter spesifik dibatasi 300 mutasi terbaru. Gunakan rentang Dari/Sampai atau SKU untuk mempersempit data.</span>' +
-          '</div>' +
+            '<span class="toolbar__note">Urut kronologis - <code>Kartu_Stok</code> - Tanpa filter spesifik dibatasi 300 mutasi terbaru. Gunakan rentang Dari/Sampai atau SKU untuk mempersempit data.</span>' +          '</div>' +
           '<div id="kartu-limit-banner" role="status" aria-live="polite" hidden style="margin:12px 0;padding:12px 14px;border:1px solid #f59e0b;border-left:4px solid #f59e0b;border-radius:10px;background:#fffbeb;color:#92400e;font-size:13px;line-height:1.45;">' +
             '<strong>Data dibatasi 300 mutasi terbaru (batas server).</strong> Gunakan filter Tanggal Dari/Sampai atau pilih SKU tertentu untuk mempersempit riwayat.' +
           '</div>' +
@@ -373,7 +374,7 @@
       var namaBarang = String(item.Nama_Barang || '').trim();
       var search = stockSearchText(item);
       var namaCell = kodeSku
-        ? '<button type="button" class="table-link" data-kartu-sku="' + ui.esc(kodeSku) + '" title="Buka Kartu Stok ' + ui.esc(namaBarang || kodeSku) + '">' +
+        ? '<button type="button" class="table-link table-link--plain" data-kartu-sku="' + ui.esc(kodeSku) + '" title="Buka Kartu Stok ' + ui.esc(namaBarang || kodeSku) + '">' +
             ui.esc(namaBarang || '-') +
           '</button>'
         : ui.esc(namaBarang || '-');

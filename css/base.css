@@ -1330,6 +1330,50 @@ body.auth-gate {
   font-size: 10px;
 }
 
+/* Toolbar inline + date range (seragam EPIC/GEA) */
+.toolbar--inline {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+.toolbar--inline .search-field {
+  flex: 1 1 240px;
+  min-width: 210px;
+}
+.date-range-group {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 8px;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+}
+.date-range-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.date-range-field__label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.toolbar .date-range-group .btn,
+.date-range-group .btn {
+  align-self: flex-end;
+}
+.toolbar .date-range-field .input[type="date"],
+.date-range-field .input[type="date"] {
+  width: 142px;
+  min-width: 142px;
+  max-width: 142px;
+  min-height: 36px;
+  padding: 5px 9px;
+  font-size: 12.5px;
+}
+
 .table-wrap {
   width: 100%;
   overflow-x: auto;
@@ -1389,6 +1433,16 @@ body.auth-gate {
 }
 
 .table-link:hover {
+  text-decoration: underline;
+}
+
+.table-link.table-link--plain {
+  color: var(--text-primary, #111827) !important;
+  font-weight: 600;
+  text-decoration: none;
+}
+.table-link.table-link--plain:hover {
+  color: var(--text-primary, #111827) !important;
   text-decoration: underline;
 }
 
@@ -1477,7 +1531,11 @@ body.auth-gate {
 /* Pagination --------------------------------------------------------------- */
 
 .table-pagination {
-  margin-top: 10px;
+  margin-top: 0;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border-subtle, var(--border));
+  background: var(--surface);
+  border-radius: 0 0 var(--radius-card, 14px) var(--radius-card, 14px);
 }
 
 .pagination {
@@ -3372,3 +3430,29 @@ body.auth-gate {
     min-width: 0;
   }
 }
+
+@media (max-width: 768px) {
+  .date-range-group { width: 100%; }
+  .date-range-field { flex: 1 1 135px; min-width: 0; }
+  .toolbar .date-range-field .input[type="date"],
+  .date-range-field .input[type="date"] { width: 100%; min-width: 0; max-width: none; }
+}
+
+/* Action dropdown (compact row actions) */
+.action-dropdown { position: relative; display: inline-flex; }
+.action-dropdown__toggle { white-space: nowrap; }
+.action-dropdown__menu {
+  display: none;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  min-width: 190px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 24px rgba(15,23,42,.12);
+  z-index: 30;
+}
+.action-dropdown.is-open .action-dropdown__menu { display: grid; gap: 4px; }
+.action-dropdown__menu .btn { width: 100%; justify-content: flex-start; }

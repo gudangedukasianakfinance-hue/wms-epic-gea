@@ -146,6 +146,7 @@
         '</div>' +
         '<div class="module-head__actions">' +
           '<button type="button" class="btn btn--ghost btn--sm" data-action="refresh">' + ui.ICONS.refresh + ' Muat Ulang</button>' +
+          '<button type="button" class="btn btn--secondary btn--sm" data-action="sync-putaway">' + ui.ICONS.refresh + ' Sync Putaway AppSheet</button>' +
         '</div>' +
       '</div>' +
 
@@ -180,10 +181,9 @@
           '</div>' +
           '<div class="btn-row">' +
             '<span class="pill" id="inbound-count">0 transaksi</span>' +
-            '<button type="button" class="btn btn--secondary btn--sm" data-action="sync-putaway">' + ui.ICONS.refresh + ' Sync Putaway AppSheet</button>' +
           '</div>' +
         '</div>' +
-        '<div class="toolbar">' +
+        '<div class="toolbar toolbar--inline">' +
           ui.searchField('inbound-search', 'Cari ID, PO, supplier, SKU…') +
           '<div class="status-tabs" role="tablist" aria-label="Filter status inbound">' +
             '<button type="button" class="status-tabs__tab is-active" role="tab" aria-selected="true" data-status="PENDING_PUTAWAY">Pending Putaway <span class="tab-badge tab-badge--task" data-tab-count="pending">0</span></button>' +
@@ -195,11 +195,11 @@
             '<option value="karantina">Ada karantina</option>' +
             '<option value="lolos">Tanpa karantina</option>' +
           '</select>' +
-          '<input type="date" id="inbound-date-from" class="input input--sm" aria-label="Dari Tanggal inbound" title="Dari Tanggal">' +
-          '<input type="date" id="inbound-date-to" class="input input--sm" aria-label="Sampai Tanggal inbound" title="Sampai Tanggal">' +
-          '<button type="button" id="inbound-date-reset" class="btn btn--ghost btn--sm">Semua</button>' +
-          '<span class="toolbar__spacer"></span>' +
-          '<span class="toolbar__note">Sumber: <code>Inbound_Log</code></span>' +
+          '<div class="date-range-group">' +
+            '<label class="date-range-field"><span class="date-range-field__label">Dari</span><input type="date" id="inbound-date-from" class="input input--sm" aria-label="Dari Tanggal inbound" title="Dari Tanggal"></label>' +
+            '<label class="date-range-field"><span class="date-range-field__label">Sampai</span><input type="date" id="inbound-date-to" class="input input--sm" aria-label="Sampai Tanggal inbound" title="Sampai Tanggal"></label>' +
+            '<button type="button" id="inbound-date-reset" class="btn btn--ghost btn--sm">Semua</button>' +
+          '</div>' +
         '</div>' +
         '<div class="table-wrap">' +
           '<table class="data-table data-table--compact" id="inbound-table">' +

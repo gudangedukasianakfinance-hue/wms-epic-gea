@@ -39,7 +39,7 @@
       '      </div>' +
       '    </div>' +
       '    <div class="laporan-entity-banner__actions">' +
-      '      <button type="button" class="btn btn-outline laporan-hpp-btn" id="laporan-hpp-open-btn" onclick="WMS.laporan.bukaHppModal()" style="display:none"><span style="font-size: 11px;">Kelola Master HPP</span></button>' +
+      '      <button type="button" class="btn btn--secondary btn--sm laporan-hpp-btn" id="laporan-hpp-open-btn" onclick="WMS.laporan.bukaHppModal()" style="display:none">Kelola Master HPP</button>' +
       '    </div>' +
       '  </div>' +
       '  <div class="laporan-menu__head">' +

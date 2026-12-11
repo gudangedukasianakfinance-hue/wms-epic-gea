@@ -115,7 +115,7 @@
           '</div>' +
           '<span class="pill" id="outbound-count">0 order</span>' +
         '</div>' +
-        '<div class="toolbar">' +
+        '<div class="toolbar toolbar--inline">' +
           ui.searchField('outbound-search', 'Cari ID, No DO, customer, SKU…') +
           '<div class="status-tabs" role="tablist" aria-label="Filter status outbound">' +
             '<button type="button" class="status-tabs__tab is-active" role="tab" aria-selected="true" data-status="PICKED">Perlu Dispatch (Picked) <span class="tab-badge tab-badge--task" data-tab-count="picked">0</span></button>' +
@@ -129,12 +129,11 @@
             '<option value="DELAY">DELAY</option>' +
             '<option value="NONE">Belum dinilai</option>' +
           '</select>' +
-          '<input type="date" id="outbound-date-from" class="input input--sm" aria-label="Dari Tanggal outbound" title="Dari Tanggal">' +
-          '<input type="date" id="outbound-date-to" class="input input--sm" aria-label="Sampai Tanggal outbound" title="Sampai Tanggal">' +
-          '<button type="button" id="outbound-date-reset" class="btn btn--ghost btn--sm">Semua</button>' +
-          '<span class="toolbar__spacer"></span>' +
-          '<span class="toolbar__note">Sumber: <code>Outbound_Log</code></span>' +
-        '</div>' +
+          '<div class="date-range-group">' +
+            '<label class="date-range-field"><span class="date-range-field__label">Dari</span><input type="date" id="outbound-date-from" class="input input--sm" aria-label="Dari Tanggal outbound" title="Dari Tanggal"></label>' +
+            '<label class="date-range-field"><span class="date-range-field__label">Sampai</span><input type="date" id="outbound-date-to" class="input input--sm" aria-label="Sampai Tanggal outbound" title="Sampai Tanggal"></label>' +
+            '<button type="button" id="outbound-date-reset" class="btn btn--ghost btn--sm">Semua</button>' +
+          '</div>' +        '</div>' +
         '<div class="table-wrap">' +
           '<table class="data-table data-table--compact" id="outbound-table">' +
             '<thead><tr>' +

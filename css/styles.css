@@ -1948,7 +1948,34 @@ body.hr-modal-open {
 }
 
 .so-filters {
-  grid-template-columns: repeat(4, minmax(130px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+.so-filters .select,
+.so-filters .input {
+  width: auto;
+}
+.so-date-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.so-date-filter > span,
+.so-date-filter__label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  line-height: 1.1;
+}
+.so-filters .so-date-filter .input[type="date"] {
+  width: 142px;
+  min-width: 142px;
+  max-width: 142px;
+  min-height: 36px;
+  padding: 5px 9px;
+  font-size: 12.5px;
 }
 
 .so-kpis {
@@ -2182,7 +2209,17 @@ body.hr-modal-open {
 
 @media (max-width: 800px) {
   .so-filters {
-    grid-template-columns: repeat(2, 1fr);
+    display: flex;
+  }
+  .so-filters .so-date-filter,
+  .so-filters .select {
+    flex: 1 1 160px;
+    min-width: 0;
+  }
+  .so-filters .so-date-filter .input[type="date"] {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
   }
 
   .so-kpis {

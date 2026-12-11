@@ -17,3 +17,11 @@
   --card-accent-soft: #ecfdf5;
   --card-deep: #022c22;
 }
+
+.table-link.table-link--plain {
+  color: var(--text-primary, #111827) !important;
+}
+
+[data-theme="dark"] .table-link.table-link--plain {
+  color: #f8fafc !important;
+}
