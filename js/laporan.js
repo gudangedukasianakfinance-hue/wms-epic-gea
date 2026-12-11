@@ -134,6 +134,8 @@
         { field: 'Keluar', fallbackField: 'Qty_Keluar', header: 'Keluar', type: 'number' },
         { field: 'Nilai_Keluar', header: 'Nilai Keluar', type: 'currency', financeOnly: true },
         { field: 'Saldo_Akhir', header: 'Saldo Akhir', type: 'number' },
+        { field: 'Stok_Aktif', header: 'Stok Aktif', type: 'number' },
+        { field: 'Stok_Karantina', header: 'Stok Karantina', type: 'number' },
         { field: 'Nilai_Saldo_Akhir', header: 'Nilai Saldo Akhir', type: 'currency', financeOnly: true }
       ]
     },
@@ -1232,6 +1234,17 @@
     var list = Array.isArray(items) ? items : [];
     state.reportItems = list;
     bindReportPagination();
+
+    var noteEl = byId('laporan-preview-note');
+    if (noteEl) {
+      if (state.jenisSaatIni === 'persediaan') {
+        noteEl.style.display = '';
+        noteEl.textContent = 'Keterangan: kolom Stok Aktif menampilkan posisi aktif yang selaras dengan saldo akhir Kartu Stok; Saldo Akhir Total = Stok Aktif + Stok Karantina.';
+      } else {
+        noteEl.style.display = 'none';
+        noteEl.textContent = '';
+      }
+    }
 
     var columns = visibleColumns(state.jenisSaatIni);
 
@@ -2631,6 +2644,31 @@
           toast((error && error.message) || 'Gagal membuat saldo awal HPP.', 'error');
         } finally {
           initBtn.disabled = false;
+        }
+      });
+    }
+
+    var reconcileBtn = byId('laporan-reconcile-transfer-btn');
+    if (reconcileBtn && reconcileBtn.getAttribute('data-bound') !== '1') {
+      reconcileBtn.setAttribute('data-bound', '1');
+      reconcileBtn.addEventListener('click', async function () {
+        if (!canAccessHppFinance()) return;
+        if (!global.confirm('Jalankan rekonsiliasi Transfer & HPP untuk entitas aktif? Proses ini akan merapikan baris TRANSFER_OUT historis dan melengkapi HPP transfer yang tertinggal.')) return;
+        reconcileBtn.disabled = true;
+        setHppStatus('Merekonsiliasi transfer & HPP...', false);
+        try {
+          var result = await requestApi('TRANSFER_HPP_RECONCILE', { entitas: resolveSelectedEntity() });
+          var msg = 'Rekonsiliasi selesai. Kartu TRANSFER_OUT diperbaiki: ' + toNumber(result && result.kartuTransferAdjusted) +
+            ', HPP Mutasi dibuat: ' + toNumber(result && result.hppMutasiCreated) +
+            ', HPP Layer dibuat: ' + toNumber(result && result.hppLayerCreated) + '.';
+          toast(msg, 'success');
+          setHppStatus(msg, false);
+          await WMS.laporan.muatMasterHpp();
+        } catch (error) {
+          setHppStatus((error && error.message) || 'Gagal rekonsiliasi transfer & HPP.', true);
+          toast((error && error.message) || 'Gagal rekonsiliasi transfer & HPP.', 'error');
+        } finally {
+          reconcileBtn.disabled = false;
         }
       });
     }

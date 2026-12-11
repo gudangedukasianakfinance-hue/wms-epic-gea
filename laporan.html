@@ -109,6 +109,7 @@
           <div class="laporan-preview__header" id="laporan-preview-header">
             <!-- Akan diisi oleh JS -->
           </div>
+          <p class="laporan-preview__note muted no-print" id="laporan-preview-note" style="display:none;margin:6px 0 10px;font-size:12px;"></p>
           
           <div class="laporan-preview__kpi" id="laporan-preview-kpi">
             <!-- Kotak KPI akan diisi oleh JS -->
@@ -175,6 +176,7 @@
         <p class="muted" id="laporan-hpp-subtitle" style="margin:0 0 12px;font-size:12px;">Kelola HPP FIFO aktif dan saldo awal per entitas.</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
           <button type="button" class="btn btn--secondary" id="laporan-hpp-init-btn">Tarik Saldo Awal dari Stok Gudang</button>
+          <button type="button" class="btn btn--secondary" id="laporan-reconcile-transfer-btn">Rekonsiliasi Transfer &amp; HPP</button>
           <button type="button" class="btn btn--ghost" id="laporan-hpp-refresh-btn">Muat Ulang</button>
           <span id="laporan-hpp-status" class="muted" style="font-size:12px;"></span>
         </div>

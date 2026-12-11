@@ -1215,3 +1215,13 @@ registerRoute('HPP_RECONCILE', {
     return HppService.reconcile(context);
   }
 });
+
+registerRoute('TRANSFER_HPP_RECONCILE', {
+  method: 'POST',
+  allowedRoles: ['SUPERVISOR', 'HOD', 'FINANCE'],
+  requireWarehouse: false,
+  successMessage: 'Rekonsiliasi transfer & HPP selesai.',
+  handler: function (context) {
+    return InventoryService.reconcileTransferAndHpp(context);
+  }
+});

@@ -1759,15 +1759,15 @@ function transferAntarGudang(ctx) {
   const sourceSpreadsheet = getWarehouseSpreadsheet_(sourceWarehouse);
   const targetSpreadsheet = getWarehouseSpreadsheet_(targetWarehouse);
   const preflightSourceStock = getStockSnapshot_(sourceSpreadsheet, kodeSku);
-  const preflightTotalTersedia = toNumber_(preflightSourceStock.saldoAwal) + toNumber_(preflightSourceStock.stokKarantina);
+  const preflightAktif = toNumber_(preflightSourceStock.saldoAwal);
+  const preflightKarantina = toNumber_(preflightSourceStock.stokKarantina);
 
-  if (!preflightSourceStock.row || preflightTotalTersedia < qty) {
+  if (!preflightSourceStock.row || preflightAktif < qty) {
     throw createAppError(
       400,
-      'Stok untuk SKU ' + kodeSku + ' di gudang ' + sourceWarehouse +
-      ' tidak mencukupi. Tersedia aktif: ' + toNumber_(preflightSourceStock.saldoAwal) +
-      ', karantina: ' + toNumber_(preflightSourceStock.stokKarantina) +
-      ', total: ' + preflightTotalTersedia + ', dibutuhkan: ' + qty + '.'
+      'Stok aktif tidak mencukupi untuk transfer (Aktif: ' + preflightAktif +
+      ', Diminta: ' + qty + ', Karantina: ' + preflightKarantina +
+      '). Silakan release stok karantina melalui QC terlebih dahulu.'
     );
   }
 
@@ -1795,14 +1795,13 @@ function transferAntarGudang(ctx) {
     const sourceStock = getStockSnapshot_(sourceSpreadsheet, kodeSku);
     const sourceAktifAwal = toNumber_(sourceStock.saldoAwal);
     const sourceKarantinaAwal = toNumber_(sourceStock.stokKarantina);
-    const sourceTotalTersedia = sourceAktifAwal + sourceKarantinaAwal;
 
-    if (!sourceStock.row || sourceTotalTersedia < qty) {
+    if (!sourceStock.row || sourceAktifAwal < qty) {
       throw createAppError(
         400,
-        'Stok untuk SKU ' + kodeSku + ' di gudang ' + sourceWarehouse +
-        ' tidak mencukupi. Tersedia aktif: ' + sourceAktifAwal +
-        ', karantina: ' + sourceKarantinaAwal + ', total: ' + sourceTotalTersedia + ', dibutuhkan: ' + qty + '.'
+        'Stok aktif tidak mencukupi untuk transfer (Aktif: ' + sourceAktifAwal +
+        ', Diminta: ' + qty + ', Karantina: ' + sourceKarantinaAwal +
+        '). Silakan release stok karantina melalui QC terlebih dahulu.'
       );
     }
 
@@ -1820,10 +1819,8 @@ function transferAntarGudang(ctx) {
     );
     const timestamp = currentTimestamp_();
     const sourceSaldoAwal = sourceAktifAwal;
-    const ambilAktif = Math.min(sourceAktifAwal, qty);
-    const sisaKarantina = qty - ambilAktif;
-    const sourceSaldoAkhir = sourceAktifAwal - ambilAktif;
-    const sourceKarantinaAkhir = sourceKarantinaAwal - sisaKarantina;
+    const sourceSaldoAkhir = sourceAktifAwal - qty;
+    const sourceKarantinaAkhir = sourceKarantinaAwal; // Transfer hanya mengambil Stok_Aktif; karantina tidak berubah.
     const targetSaldoAwal = toNumber_(targetStock.saldoAwal);
     const targetSaldoAkhir = targetSaldoAwal + qty;
     const pic = getSessionPic_(ctx);
@@ -1924,7 +1921,8 @@ function transferAntarGudang(ctx) {
       });
 
       // HPP FIFO: pindahkan nilai layer dari gudang asal ke tujuan.
-      // Kegagalan HPP tidak membatalkan transfer stok yang sudah sah.
+      // Kegagalan HPP tidak membatalkan transfer stok yang sudah sah, tapi wajib memberi peringatan eksplisit.
+      var hppWarning = '';
       try {
         if (typeof HppService !== 'undefined' && HppService &&
             typeof HppService.consume === 'function' && typeof HppService.createLayer === 'function') {
@@ -1975,6 +1973,9 @@ function transferAntarGudang(ctx) {
           HppService.refresh(targetWarehouse, kodeSku, pic);
         }
       } catch (hppError) {
+        hppWarning = 'Transfer stok berhasil, tetapi sinkronisasi HPP gagal: ' +
+          (hppError && hppError.message ? hppError.message : String(hppError)) +
+          '. Jalankan Rekonsiliasi Transfer & HPP.';
         console.warn('[TRANSFER][HPP] Gagal memindahkan layer ' + idTransfer + ': ' +
           (hppError && hppError.message ? hppError.message : String(hppError)));
       }
@@ -2009,7 +2010,8 @@ function transferAntarGudang(ctx) {
       targetSaldoAkhir: targetSaldoAkhir,
       linkPdf: sourcePdfUrl,
       targetLinkPdf: targetPdfUrl,
-      status: 'SELESAI'
+      status: 'SELESAI',
+      hppWarning: hppWarning
     };
   } finally {
     try { lock.releaseLock(); } catch (error) {}
@@ -2213,6 +2215,14 @@ function reportPersediaan_(ctx, warehouse, dari, sampai, kodeSku) {
 
     if (Math.abs(saldoAkhir) < 0.0001) saldoAkhir = 0;
 
+    var stokAktif = roundHpp_(toNumber_(item.Stok_Aktif));
+    var stokKarantina = roundHpp_(toNumber_(item.Stok_Karantina));
+    var totalStokGudang = roundHpp_(stokAktif + stokKarantina);
+    // Tanpa filter: saldo akhir = posisi gudang aktual. Dengan filter: forward ledger.
+    if (!dariDate && !sampaiDate) {
+      saldoAkhir = totalStokGudang;
+    }
+
     var row = {
       Kode_SKU: key,
       Nama_Barang: normalizeText_(item.Nama_Barang) || (master ? master.Nama_Barang : '') || '',
@@ -2222,7 +2232,10 @@ function reportPersediaan_(ctx, warehouse, dari, sampai, kodeSku) {
       Saldo_Awal: saldoAwal,
       Masuk: masuk,
       Keluar: keluar,
-      Saldo_Akhir: saldoAkhir
+      Saldo_Akhir: saldoAkhir,
+      Stok_Aktif: stokAktif,
+      Stok_Karantina: stokKarantina,
+      Total_Stok_Gudang: totalStokGudang
     };
 
     if (canViewValue) {
@@ -2502,6 +2515,214 @@ function getReportData(ctx) {
   throw createAppError(400, 'Jenis laporan tidak dikenal: ' + (jenis || '-'));
 }
 
+function reconcileTransferAndHpp(ctx) {
+  const session = ctx && ctx.session ? ctx.session : {};
+  const role = normalizeRole_(session.role || '');
+  if (['SUPERVISOR', 'HOD', 'FINANCE'].indexOf(role) === -1) {
+    throw createAppError(403, 'Akses rekonsiliasi transfer/HPP ditolak.');
+  }
+
+  const requestedRaw = normalizeText_(getOptionalParam_(ctx, 'targetEntitas') || getOptionalParam_(ctx, 'warehouse') || getOptionalParam_(ctx, 'entitas'));
+  const requested = typeof normalizeRouteWarehouseTarget_ === 'function'
+    ? normalizeRouteWarehouseTarget_(requestedRaw)
+    : normalizeWarehouseCode_(requestedRaw);
+  const access = normalizeWarehouseCode_(session.aksesGudang);
+  let targets = [];
+  if (requested) {
+    targets = [requested];
+  } else if (access === 'ALL') {
+    targets = (typeof OPERATIONAL_WAREHOUSE_CODES !== 'undefined' && OPERATIONAL_WAREHOUSE_CODES && OPERATIONAL_WAREHOUSE_CODES.slice)
+      ? OPERATIONAL_WAREHOUSE_CODES.slice()
+      : ['EPIC', 'GEA'];
+  } else {
+    targets = [normalizeWarehouseCode_(resolveWarehouse_(ctx))];
+  }
+
+  const summary = {
+    targets: targets.slice(),
+    kartuTransferAdjusted: 0,
+    hppMutasiCreated: 0,
+    hppLayerCreated: 0,
+    details: []
+  };
+
+  targets.forEach(function (warehouse) {
+    const ss = getWarehouseSpreadsheet_(warehouse);
+    const kartu = readSheetRecords_(ss, CONFIG.TABS.KARTU_STOK);
+    let adjustedThisWh = 0;
+
+    (kartu.rows || []).forEach(function (row) {
+      const rec = row.record || {};
+      if (normalizeText_(rec.Jenis_Transaksi).toUpperCase() !== 'TRANSFER_OUT') return;
+      const awal = toNumber_(rec.Saldo_Awal);
+      const akhir = toNumber_(rec.Saldo_Akhir);
+      const qtyKeluar = toNumber_(rec.Qty_Keluar);
+      if (isBlankBalance_(rec.Saldo_Awal) || isBlankBalance_(rec.Saldo_Akhir)) return;
+      const porsiAktif = roundHpp_(awal - akhir);
+      if (!(porsiAktif >= 0)) return;
+      if (!(qtyKeluar > porsiAktif + 0.0001)) return;
+      const porsiKarantina = roundHpp_(qtyKeluar - porsiAktif);
+      if (!(porsiKarantina > 0)) return;
+
+      const existingKet = normalizeText_(rec.Keterangan);
+      const marker = '[REKONSILIASI_TRANSFER]';
+      if (existingKet.indexOf(marker) !== -1) return;
+      const note = marker + ' Qty_Keluar disesuaikan ' + qtyKeluar + '->' + porsiAktif +
+        ' (porsi karantina ' + porsiKarantina + ' tidak mengurangi saldo aktif; stok karantina historis tetap tercatat di Stok_Gudang).';
+      const newKet = existingKet ? (existingKet + ' ' + note) : note;
+
+      const fields = { Qty_Keluar: porsiAktif };
+      if (kartu.headerIndex && kartu.headerIndex.Keterangan !== undefined) {
+        fields.Keterangan = newKet;
+      }
+      updateRecordFields_(kartu, row.rowNumber, fields);
+      rec.Qty_Keluar = porsiAktif;
+      if (fields.Keterangan !== undefined) rec.Keterangan = newKet;
+      adjustedThisWh++;
+      summary.kartuTransferAdjusted++;
+    });
+
+    summary.details.push({ warehouse: warehouse, kartuTransferAdjusted: adjustedThisWh });
+  });
+
+  // Langkah 2: sinkronisasi HPP transfer yang tertinggal berdasarkan Transfer_Gudang.
+  const transferRowsByKey = {};
+  targets.forEach(function (warehouse) {
+    const ss = getWarehouseSpreadsheet_(warehouse);
+    const transfer = readSheetRecords_(ss, CONFIG.TABS.TRANSFER_GUDANG);
+    (transfer.rows || []).forEach(function (row) {
+      const rec = row.record || {};
+      if (normalizeText_(rec.Status).toUpperCase() !== 'SELESAI') return;
+      const id = normalizeText_(rec.ID_Transfer);
+      const sku = normalizeText_(rec.Kode_SKU).toUpperCase();
+      const asal = normalizeWarehouseCode_(rec.Gudang_Asal);
+      const tujuan = normalizeWarehouseCode_(rec.Gudang_Tujuan);
+      if (!id || !sku || !asal || !tujuan) return;
+      const key = id.toUpperCase() + '|' + sku;
+      if (!transferRowsByKey[key]) {
+        transferRowsByKey[key] = {
+          idTransfer: id,
+          kodeSku: sku,
+          sourceWarehouse: asal,
+          targetWarehouse: tujuan,
+          tanggal: normalizeText_(rec.Tanggal),
+          pic: normalizeText_(rec.PIC) || 'SYSTEM',
+          qty: toNumber_(rec.Qty)
+        };
+      }
+    });
+  });
+
+  function hasHppMutasi(entitas, idTransfer, sku, jenis) {
+    const ss = getWarehouseSpreadsheet_(entitas);
+    const rows = readSheetRecords_(ss, CONFIG.TABS.HPP_MUTASI).rows || [];
+    const idU = normalizeText_(idTransfer).toUpperCase();
+    const skuU = normalizeText_(sku).toUpperCase();
+    const jenisU = normalizeText_(jenis).toUpperCase();
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i].record || {};
+      if (normalizeText_(r.Referensi_ID).toUpperCase() !== idU) continue;
+      if (normalizeText_(r.Kode_SKU).toUpperCase() !== skuU) continue;
+      if (normalizeText_(r.Jenis_Transaksi).toUpperCase() !== jenisU) continue;
+      if (normalizeHppEntity_(r.Entitas) && normalizeHppEntity_(r.Entitas) !== normalizeHppEntity_(entitas)) continue;
+      return true;
+    }
+    return false;
+  }
+
+  function hasHppLayer(entitas, idTransfer, sku, jenisSumber) {
+    const ss = getWarehouseSpreadsheet_(entitas);
+    const rows = readSheetRecords_(ss, CONFIG.TABS.HPP_LAYER).rows || [];
+    const idU = normalizeText_(idTransfer).toUpperCase();
+    const skuU = normalizeText_(sku).toUpperCase();
+    const jenisU = normalizeText_(jenisSumber).toUpperCase();
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i].record || {};
+      if (normalizeText_(r.Referensi_ID).toUpperCase() !== idU) continue;
+      if (normalizeText_(r.Kode_SKU).toUpperCase() !== skuU) continue;
+      if (normalizeText_(r.Jenis_Sumber).toUpperCase() !== jenisU) continue;
+      if (normalizeHppEntity_(r.Entitas) && normalizeHppEntity_(r.Entitas) !== normalizeHppEntity_(entitas)) continue;
+      return true;
+    }
+    return false;
+  }
+
+  Object.keys(transferRowsByKey).forEach(function (key) {
+    var t = transferRowsByKey[key];
+    if (!t.sourceWarehouse || !t.targetWarehouse) return;
+    if (targets.indexOf(t.sourceWarehouse) === -1 && targets.indexOf(t.targetWarehouse) === -1) return;
+    var qty = Math.max(0, toNumber_(t.qty));
+    if (!(qty > 0)) return;
+
+    var consumeResult = null;
+    var sourceHasMutasi = false;
+    try { sourceHasMutasi = hasHppMutasi(t.sourceWarehouse, t.idTransfer, t.kodeSku, 'TRANSFER_OUT'); } catch (e) { sourceHasMutasi = true; }
+
+    if (!sourceHasMutasi && typeof HppService !== 'undefined' && HppService && typeof HppService.consume === 'function') {
+      try {
+        consumeResult = HppService.consume({
+          entitas: t.sourceWarehouse,
+          kodeSku: t.kodeSku,
+          jenisTransaksi: 'TRANSFER_OUT',
+          referensiId: t.idTransfer,
+          qtyKeluar: qty,
+          tanggal: t.tanggal || currentTimestamp_(),
+          pic: t.pic || 'SYSTEM'
+        });
+        summary.hppMutasiCreated++;
+      } catch (e) {
+        summary.details.push({ type: 'hpp_consume_error', idTransfer: t.idTransfer, sku: t.kodeSku, message: e && e.message ? e.message : String(e) });
+      }
+    }
+
+    var targetHasLayer = false;
+    try { targetHasLayer = hasHppLayer(t.targetWarehouse, t.idTransfer, t.kodeSku, 'TRANSFER_IN'); } catch (e2) { targetHasLayer = true; }
+
+    if (!targetHasLayer && typeof HppService !== 'undefined' && HppService && typeof HppService.createLayer === 'function') {
+      try {
+        var details = (consumeResult && consumeResult.details && consumeResult.details.length) ? consumeResult.details.slice() : [];
+        if (!details.length) {
+          var fallbackHarga = 0;
+          try {
+            if (typeof HppService.getSummary === 'function') {
+              var srcSummary = HppService.getSummary({ entitas: t.sourceWarehouse, kodeSku: t.kodeSku });
+              fallbackHarga = roundHpp_(toNumber_(srcSummary && srcSummary.Harga_HPP_Aktif));
+            }
+          } catch (e3) { fallbackHarga = 0; }
+          details.push({ qty: qty, hargaHpp: fallbackHarga });
+        }
+        var detailIndex = 0;
+        details.forEach(function (detail) {
+          var dQty = Math.max(0, toNumber_(detail.qty));
+          if (!(dQty > 0)) return;
+          detailIndex++;
+          var harga = roundHpp_(detail.hargaHpp);
+          HppService.createLayer({
+            entitas: t.targetWarehouse,
+            layerKey: t.targetWarehouse + '|TRANSFER_IN|' + t.idTransfer + '|' + t.kodeSku + '|AKTIF|' + detailIndex,
+            kodeSku: t.kodeSku,
+            tanggalMasuk: t.tanggal || currentTimestamp_(),
+            referensiId: t.idTransfer,
+            jenisSumber: 'TRANSFER_IN',
+            statusStok: 'AKTIF',
+            qtyMasuk: dQty,
+            hargaHpp: harga
+          });
+        });
+        if (detailIndex > 0) summary.hppLayerCreated += detailIndex;
+        if (typeof HppService.refresh === 'function') {
+          HppService.refresh(t.sourceWarehouse, t.kodeSku, t.pic || 'SYSTEM');
+          HppService.refresh(t.targetWarehouse, t.kodeSku, t.pic || 'SYSTEM');
+        }
+      } catch (e4) {
+        summary.details.push({ type: 'hpp_layer_error', idTransfer: t.idTransfer, sku: t.kodeSku, message: e4 && e4.message ? e4.message : String(e4) });
+      }
+    }
+  });
+
+  return summary;
+}
+
 /**
  * Alias kompatibilitas untuk pemanggil yang memakai nama transfer versi lain.
  * Semua alias melewati jalur atomik + rollback yang sama.
@@ -2524,6 +2745,7 @@ const InventoryService = {
   rebuildInventoryFromSourceLogs: rebuildInventoryFromSourceLogs,
   rebuildInventoryEpic: rebuildInventoryEpic,
   rebuildInventoryGea: rebuildInventoryGea,
+  reconcileTransferAndHpp: reconcileTransferAndHpp,
   transferAntarGudang: transferAntarGudang,
   transferStock: transferStock,
   createTransferGudang: createTransferGudang
