@@ -1388,20 +1388,19 @@ function buildVirtualOutboundKartuRows_(outboundState, ledgerState, targetSku) {
     const noDo = normalizeText_(record.No_DO);
     const reference = idOutbound || noDo;
     const refKey = reference.toUpperCase();
-    const noDoKey = noDo.toUpperCase();
     const key = outboundLedgerKey_(refKey, sku);
 
     if (!refKey) return;
+    // Dedup hanya per Referensi_ID + Kode_SKU agar DO multi-SKU yang sebagian
+    // sudah punya ledger tidak melewatkan SKU lain.
     if (ledgerState.outboundByKey[key]) return;
-    if (ledgerState.outboundByRef[refKey]) return;
-    if (noDoKey && ledgerState.outboundByRef[noDoKey]) return;
 
     const qty = toNumber_(record.Qty);
     if (!(qty > 0)) return;
 
     virtual.push({
       ID_Mutasi: 'VIRTUAL-' + refKey + '-' + sku.toUpperCase(),
-      Tanggal: normalizeText_(record.Tanggal_Dispatch) || normalizeText_(record.Tanggal_Order),
+      Tanggal: normalizeText_(record.Tanggal_Pick) || normalizeText_(record.Tanggal_Order) || normalizeText_(record.Tanggal_Dispatch) || normalizeText_(record.Tanggal),
       Kode_SKU: sku,
       Referensi_ID: reference,
       Jenis_Transaksi: 'OUTBOUND',
@@ -2051,6 +2050,30 @@ function filterRowsByDateSku_(rows, dateFields, dari, sampai, kodeSku) {
   });
 }
 
+function resolveOutboundRealizationDate_(outboundState, reference, sku) {
+  var ref = normalizeText_(reference).toUpperCase();
+  var skuKey = normalizeText_(sku).toUpperCase();
+  if (!ref) return '';
+  var source = (outboundState.byId && outboundState.byId[ref]) || (outboundState.byDo && outboundState.byDo[ref]) || null;
+  if (source && skuKey && normalizeText_(source.Kode_SKU).toUpperCase() && normalizeText_(source.Kode_SKU).toUpperCase() !== skuKey) {
+    source = null;
+  }
+  if (!source) {
+    var rows = (outboundState && outboundState.rows) || [];
+    for (var i = 0; i < rows.length; i++) {
+      var rec = rows[i].record || rows[i] || {};
+      var id = normalizeText_(rec.ID_Outbound).toUpperCase();
+      var noDo = normalizeText_(rec.No_DO).toUpperCase();
+      if (id !== ref && noDo !== ref) continue;
+      if (skuKey && normalizeText_(rec.Kode_SKU).toUpperCase() !== skuKey) continue;
+      source = rec;
+      break;
+    }
+  }
+  if (!source) return '';
+  return normalizeText_(source.Tanggal_Pick) || normalizeText_(source.Tanggal_Order) || normalizeText_(source.Tanggal_Dispatch) || normalizeText_(source.Tanggal) || '';
+}
+
 function reportPersediaan_(ctx, warehouse, dari, sampai, kodeSku) {
   const stock = getInventoryStock(ctx);
   const canViewValue = typeof canAccessHppFinance === 'function' && canAccessHppFinance(ctx && ctx.session && ctx.session.role);
@@ -2072,43 +2095,46 @@ function reportPersediaan_(ctx, warehouse, dari, sampai, kodeSku) {
     var jenis = normalizeText_(record.Jenis_Transaksi).toUpperCase();
     var qtyMasuk = Math.max(0, toNumber_(record.Qty_Masuk));
     var qtyKeluar = Math.max(0, toNumber_(record.Qty_Keluar));
-    // default by fields
-    var masuk = 0;
-    var keluar = 0;
 
     if (jenis === 'DUPLICATE_INBOUND' || jenis === 'INFO' || jenis === '') {
-      return { masuk: 0, keluar: 0 };
+      return { masuk: 0, keluar: 0, jenis: jenis };
     }
 
     if (jenis === 'OUTBOUND_ROLLBACK' || jenis === 'CANCEL_ROLLBACK') {
-      // rollback returns stock; net against keluar
-      keluar = -qtyMasuk;
-      if (qtyKeluar > 0 && qtyMasuk === 0) keluar = -qtyKeluar;
-      return { masuk: 0, keluar: keluar };
+      var rollback = qtyMasuk;
+      if (qtyKeluar > 0 && qtyMasuk === 0) rollback = qtyKeluar;
+      return { masuk: 0, keluar: -rollback, jenis: jenis };
     }
 
     if (jenis === 'KARANTINA') {
-      // Physical quarantine in (counted as masuk). Does not increase active saldo in kartu engine,
-      // but does increase total persediaan (aktif+karantina).
-      return { masuk: qtyMasuk, keluar: 0 };
+      // Mutasi KARANTINA fisik masuk (total persediaan) tetap dihitung sebagai Masuk.
+      return { masuk: qtyMasuk, keluar: 0, jenis: jenis };
     }
 
     if (jenis === 'INBOUND' || jenis === 'TRANSFER_IN') {
-      return { masuk: qtyMasuk, keluar: 0 };
+      return { masuk: qtyMasuk, keluar: 0, jenis: jenis };
     }
 
     if (jenis === 'OUTBOUND' || jenis === 'TRANSFER_OUT') {
-      return { masuk: 0, keluar: qtyKeluar };
+      return { masuk: 0, keluar: qtyKeluar, jenis: jenis };
     }
 
     if (jenis === 'ADJUSTMENT_SO' || jenis === 'ADJUSTMENT' || jenis === 'STOCK_OPNAME') {
-      if (qtyMasuk > 0) return { masuk: qtyMasuk, keluar: 0 };
-      if (qtyKeluar > 0) return { masuk: 0, keluar: qtyKeluar };
-      return { masuk: 0, keluar: 0 };
+      if (qtyMasuk > 0) return { masuk: qtyMasuk, keluar: 0, jenis: jenis };
+      if (qtyKeluar > 0) return { masuk: 0, keluar: qtyKeluar, jenis: jenis };
+      return { masuk: 0, keluar: 0, jenis: jenis };
     }
 
-    // fallback: use qty fields
-    return { masuk: qtyMasuk, keluar: qtyKeluar };
+    return { masuk: qtyMasuk, keluar: qtyKeluar, jenis: jenis };
+  }
+
+  function movementDate_(record, cm) {
+    var jenis = cm && cm.jenis ? cm.jenis : normalizeText_(record.Jenis_Transaksi).toUpperCase();
+    if (jenis === 'OUTBOUND') {
+      var realized = resolveOutboundRealizationDate_(outboundState, record.Referensi_ID, record.Kode_SKU);
+      if (realized) return parseDateOnly_(realized);
+    }
+    return parseDateOnly_(record.Tanggal);
   }
 
   const movementBySku = {};
@@ -2117,28 +2143,39 @@ function reportPersediaan_(ctx, warehouse, dari, sampai, kodeSku) {
     if (!sku) return;
     if (skuFilter && skuFilter !== 'ALL' && sku !== skuFilter) return;
 
-    var m = movementBySku[sku] || (movementBySku[sku] = { masukPeriod: 0, keluarPeriod: 0, netAfterEnd: 0 });
+    var m = movementBySku[sku] || (movementBySku[sku] = {
+      masukPeriod: 0,
+      keluarPeriod: 0,
+      netBeforeStart: 0,
+      netAll: 0
+    });
     var cm = classifyMovement(record);
-    var tgl = parseDateOnly_(record.Tanggal);
-    if (!tgl) {
-      // if no date, treat as before period (conservative) unless no period
-      if (!dariDate && !sampaiDate) {
-        m.masukPeriod += cm.masuk;
-        m.keluarPeriod += cm.keluar;
-      }
+    var tgl = movementDate_(record, cm);
+    var delta = (cm.masuk - cm.keluar);
+    m.netAll += delta;
+
+    if (!dariDate && !sampaiDate) {
+      m.masukPeriod += cm.masuk;
+      m.keluarPeriod += cm.keluar;
       return;
     }
 
-    var inPeriod = (!dariDate || tgl >= dariDate) && (!sampaiDate || tgl <= sampaiDate);
-    var afterEnd = sampaiDate ? (tgl > sampaiDate) : false;
+    if (!tgl) {
+      // Tanggal tidak terbaca: jangan geser saldo awal periode secara liar.
+      // Perlakukan sebagai mutasi periode hanya jika tidak ada batas tanggal spesifik.
+      return;
+    }
 
-    if (inPeriod) {
+    var beforeStart = dariDate ? (tgl < dariDate) : false;
+    var inPeriod = (!dariDate || tgl >= dariDate) && (!sampaiDate || tgl <= sampaiDate);
+
+    if (beforeStart) {
+      m.netBeforeStart += delta;
+    } else if (inPeriod) {
       m.masukPeriod += cm.masuk;
       m.keluarPeriod += cm.keluar;
-    } else if (afterEnd) {
-      m.netAfterEnd += (cm.masuk - cm.keluar);
     }
-    // before dari: does not affect akhir/afterEnd; used implicitly via balance identity
+    // after end: tidak memengaruhi saldo akhir periode (forward ledger).
   });
 
   // Valuation
@@ -2155,14 +2192,26 @@ function reportPersediaan_(ctx, warehouse, dari, sampai, kodeSku) {
   }).map(function (item) {
     var key = normalizeText_(item.Kode_SKU).toUpperCase();
     var master = masterMap[key] || null;
-    var mov = movementBySku[key] || { masukPeriod: 0, keluarPeriod: 0, netAfterEnd: 0 };
+    var mov = movementBySku[key] || { masukPeriod: 0, keluarPeriod: 0, netBeforeStart: 0, netAll: 0 };
     var saldoSekarang = toNumber_(item.Stok_Aktif) + toNumber_(item.Stok_Karantina);
-    var saldoAkhir = roundHpp_(saldoSekarang - mov.netAfterEnd);
-    if (Math.abs(saldoAkhir) < 0.0001) saldoAkhir = 0;
     var masuk = roundHpp_(mov.masukPeriod);
     var keluar = roundHpp_(mov.keluarPeriod);
-    var saldoAwal = roundHpp_(saldoAkhir - masuk + keluar);
-    if (Math.abs(saldoAwal) < 0.0001) saldoAwal = 0;
+    var saldoAwal = 0;
+    var saldoAkhir = 0;
+
+    if (!dariDate && !sampaiDate) {
+      // Tanpa filter tanggal: gunakan posisi stok terkini entitas aktif.
+      saldoAkhir = roundHpp_(saldoSekarang);
+      saldoAwal = 0;
+    } else {
+      // Forward ledger: saldo awal dari mutasi bersih sebelum periode.
+      saldoAwal = roundHpp_(mov.netBeforeStart);
+      if (saldoAwal < 0) saldoAwal = 0;
+      if (Math.abs(saldoAwal) < 0.0001) saldoAwal = 0;
+      saldoAkhir = roundHpp_(saldoAwal + masuk - keluar);
+    }
+
+    if (Math.abs(saldoAkhir) < 0.0001) saldoAkhir = 0;
 
     var row = {
       Kode_SKU: key,
@@ -2186,24 +2235,46 @@ function reportPersediaan_(ctx, warehouse, dari, sampai, kodeSku) {
         row.Nilai_Saldo_Akhir = null;
         row.Harga_HPP = null;
       } else {
+        var hargaHppAktif = toNumber_(v.hargaHppAktif || 0);
         var nilaiMasuk = roundHpp_(v.nilaiMasukPeriod || 0);
         var nilaiKeluar = roundHpp_(v.nilaiKeluarPeriod || 0);
-        var nilaiSaldoAkhir = roundHpp_(v.nilaiSaldoAkhir || 0);
-        var nilaiSaldoAwal = roundHpp_(nilaiSaldoAkhir - nilaiMasuk + nilaiKeluar);
-        // fallback: if no movement/layer values but there is active HPP and stock
-        if (nilaiMasuk === 0 && masuk > 0 && toNumber_(v.hargaHppAktif) > 0) nilaiMasuk = roundHpp_(masuk * toNumber_(v.hargaHppAktif));
-        if (nilaiKeluar === 0 && keluar > 0 && toNumber_(v.hargaHppAktif) > 0) nilaiKeluar = roundHpp_(keluar * toNumber_(v.hargaHppAktif));
-        if (nilaiSaldoAkhir === 0 && saldoAkhir > 0 && toNumber_(v.hargaHppAktif) > 0 && toNumber_(v.nilaiSaatIni) === 0 && nilaiMasuk === 0 && nilaiKeluar === 0) {
-          nilaiSaldoAkhir = roundHpp_(saldoAkhir * toNumber_(v.hargaHppAktif));
+
+        if (masuk > 0 && hargaHppAktif > 0) {
+          var expectedMasuk = roundHpp_(masuk * hargaHppAktif);
+          if (nilaiMasuk === 0 || nilaiMasuk + 0.01 < expectedMasuk) nilaiMasuk = expectedMasuk;
         }
-        nilaiSaldoAwal = roundHpp_(nilaiSaldoAkhir - nilaiMasuk + nilaiKeluar);
-        if (saldoAwal === 0 && nilaiSaldoAwal !== 0 && Math.abs(nilaiSaldoAwal) < 1) nilaiSaldoAwal = 0;
+        if (keluar > 0 && hargaHppAktif > 0) {
+          var expectedKeluar = roundHpp_(keluar * hargaHppAktif);
+          // Selaraskan nilai keluar dengan qty keluar periode aktual bila HPP_Mutasi
+          // periode belum mencakup virtual outbound yang baru terdeteksi.
+          if (nilaiKeluar === 0 || nilaiKeluar + 0.01 < expectedKeluar) nilaiKeluar = expectedKeluar;
+        }
+
+        var nilaiSaldoAwal = 0;
+        if (saldoAwal <= 0) {
+          nilaiSaldoAwal = 0;
+        } else if (hargaHppAktif > 0) {
+          nilaiSaldoAwal = roundHpp_(saldoAwal * hargaHppAktif);
+        } else {
+          nilaiSaldoAwal = roundHpp_(Math.max(0, toNumber_(v.nilaiSaldoAwal || 0)));
+        }
+
+        var nilaiSaldoAkhir = roundHpp_(nilaiSaldoAwal + nilaiMasuk - nilaiKeluar);
+        if (nilaiSaldoAkhir < 0) nilaiSaldoAkhir = 0;
+        if (saldoAkhir <= 0) {
+          nilaiSaldoAkhir = 0;
+        } else if (saldoAkhir > 0 && nilaiSaldoAkhir === 0 && hargaHppAktif > 0) {
+          nilaiSaldoAkhir = roundHpp_(saldoAkhir * hargaHppAktif);
+        }
+
+        // Guard: saldo awal 0 => nilai awal 0
+        if (saldoAwal === 0) nilaiSaldoAwal = 0;
 
         row.Nilai_Saldo_Awal = nilaiSaldoAwal;
         row.Nilai_Masuk = nilaiMasuk;
         row.Nilai_Keluar = nilaiKeluar;
         row.Nilai_Saldo_Akhir = nilaiSaldoAkhir;
-        row.Harga_HPP = toNumber_(v.hargaHppAktif || 0);
+        row.Harga_HPP = hargaHppAktif;
       }
     }
 

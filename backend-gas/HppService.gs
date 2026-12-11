@@ -1504,15 +1504,19 @@ function getPeriodValuation_(options) {
     var tgl = rec.Tanggal_Masuk;
     var qtyMasuk = toNumber_(rec.Qty_Masuk);
     var nilaiMasuk = roundHpp_(qtyMasuk * harga);
+    var jenisSumber = normalizeText_(rec.Jenis_Sumber || rec.JenisSumber).toUpperCase();
+    var isOpeningAfterEnd = (jenisSumber === 'OPENING' && sampai && isAfterIso_(tgl, sampai));
+
     if (!dari && !sampai) {
       // no period: treat all as in-period
       item.nilaiMasukPeriod = roundHpp_(item.nilaiMasukPeriod + nilaiMasuk);
     } else {
       if (inDateRangeIso_(tgl, dari, sampai)) {
         item.nilaiMasukPeriod = roundHpp_(item.nilaiMasukPeriod + nilaiMasuk);
-      } else if (sampai && isAfterIso_(tgl, sampai)) {
+      } else if (sampai && isAfterIso_(tgl, sampai) && !isOpeningAfterEnd) {
         item.nilaiMasukAfterEnd = roundHpp_(item.nilaiMasukAfterEnd + nilaiMasuk);
       }
+      // OPENING setelah akhir periode tidak dianggap masuk baru setelah periode.
     }
   });
 

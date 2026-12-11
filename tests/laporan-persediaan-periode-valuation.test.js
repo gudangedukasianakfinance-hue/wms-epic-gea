@@ -56,7 +56,7 @@ test('persediaan computes period saldo/qty identity and month-to-month continuit
   ]);
   addSheet(harness.spreadsheet('EPIC'), 'Stok_Gudang', [
     STOK_HEADERS,
-    // current position now: 12 aktif + 1 karantina = 13
+    // current position now (checkpoint gudang); periode dihitung forward dari mutasi
     ['SKU-A', 'Barang A', 'RAK-1', 12, 1, '2026-06-10']
   ]);
   addSheet(harness.spreadsheet('EPIC'), 'Kartu_Stok', [
@@ -67,7 +67,7 @@ test('persediaan computes period saldo/qty identity and month-to-month continuit
     ['M2','2026-05-02','SKU-A','IN-MAY','INBOUND',5,10,0,15,'P'],
     ['M3','2026-05-02','SKU-A','IN-MAY','KARANTINA',15,2,0,15,'P'],
     ['M4','2026-05-15','SKU-A','OUT-MAY','OUTBOUND',15,0,4,11,'P'],
-    // June after end of May (affects current but after May end): outbound 2
+    // June: outbound 2
     ['M5','2026-06-05','SKU-A','OUT-JUN','OUTBOUND',11,0,2,9,'P']
   ]);
 
@@ -79,19 +79,22 @@ test('persediaan computes period saldo/qty identity and month-to-month continuit
   const aJun = june.items.find(function(i){ return i.Kode_SKU === 'SKU-A'; });
   assert.ok(aMay && aJun);
 
-  // May: saldo sekarang 13, netAfterEnd (June movement > May 31) = -2 => saldo akhir May = 13 - (-2) = 15? wait: after end means > 2026-05-31, so June OUT (-2) netAfterEnd = (0-2) = -2, saldoAkhir = 13 - (-2)=15
-  assert.equal(aMay.Saldo_Akhir, 15);
-  // Masuk May includes INBOUND 10 + KARANTINA 2 = 12
+  // Forward ledger:
+  // netBefore May = +5 (Apr inbound) => Saldo_Awal May = 5
+  // May: Masuk 12 (10 inbound + 2 karantina), Keluar 4 => Saldo_Akhir 13
+  assert.equal(aMay.Saldo_Awal, 5);
   assert.equal(aMay.Masuk, 12);
   assert.equal(aMay.Keluar, 4);
-  assert.equal(aMay.Saldo_Awal, 7); // 15 - 12 + 4
+  assert.equal(aMay.Saldo_Akhir, 13);
   assert.equal(aMay.Saldo_Awal + aMay.Masuk - aMay.Keluar, aMay.Saldo_Akhir);
 
-  // June: netAfterEnd after 2026-06-30 = 0, saldoAkhir = 13
-  assert.equal(aJun.Saldo_Akhir, 13);
+  // June: Saldo_Awal = May akhir (13), Keluar 2 => Saldo_Akhir 11
+  assert.equal(aJun.Saldo_Awal, 13);
   assert.equal(aJun.Masuk, 0);
   assert.equal(aJun.Keluar, 2);
-  assert.equal(aJun.Saldo_Awal, 15);
+  assert.equal(aJun.Saldo_Akhir, 11);
+  assert.equal(aJun.Saldo_Awal + aJun.Masuk - aJun.Keluar, aJun.Saldo_Akhir);
+
   // continuity: May saldo akhir == June saldo awal
   assert.equal(aMay.Saldo_Akhir, aJun.Saldo_Awal);
 });
