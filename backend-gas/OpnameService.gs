@@ -204,12 +204,41 @@ function parseOpnameDateValue_(value) {
   };
 }
 
+const OPNAME_SNAPSHOT_TS_PREFIX_ = '[SNAP_TS:';
+const OPNAME_SNAPSHOT_TS_SUFFIX_ = ']';
+const OPNAME_SNAPSHOT_TS_REGEX_ = /\[SNAP_TS:([^\]]+)\]/i;
+
+function formatOpnameSnapshotTs_(timestamp) {
+  const text = normalizeText_(timestamp);
+  if (!text) return '';
+  return OPNAME_SNAPSHOT_TS_PREFIX_ + text + OPNAME_SNAPSHOT_TS_SUFFIX_;
+}
+
+function extractOpnameSnapshotTs_(value) {
+  const text = normalizeText_(value);
+  if (!text) return '';
+  const match = text.match(OPNAME_SNAPSHOT_TS_REGEX_);
+  return match ? normalizeText_(match[1]) : '';
+}
+
+function ensureOpnameSnapshotNote_(existingValue, timestamp) {
+  const existing = normalizeText_(existingValue);
+  if (extractOpnameSnapshotTs_(existing)) return existing;
+  const marker = formatOpnameSnapshotTs_(timestamp);
+  if (!marker) return existing;
+  return existing ? (existing + ' ' + marker) : marker;
+}
+
 /**
- * Titik waktu hitung fisik. Tgl_Aktual dipakai bila tersedia; bila tidak,
- * fallback ke Tanggal_SO. Bersama milidetik dikembalikan informasi apakah
- * sumbernya memuat jam, agar transaksi date-only pada hari yang sama tidak
- * tertolak oleh perbandingan 00:00 > 00:00. Kolom opsional dibaca dari header
- * yang ada tanpa mengubah struktur sheet.
+ * Titik waktu baseline SO untuk post-count outbound.
+ * Prioritas:
+ *  1) Tgl_Aktual (waktu submit hitung fisik, valid; jam lebih presisi),
+ *  2) [SNAP_TS:...] pada Catatan (waktu snapshot Stok_Sistem saat perintah SO dibuat),
+ *  3) Tanggal_SO (hanya bila memiliki komponen jam eksplisit).
+ *
+ * Catatan: Tanggal_SO date-only (legacy/tanpa SNAP_TS) sengaja TIDAK dipakai
+ * sebagai cutoff jam, agar outbound PICK same-day yang sudah tercermin pada
+ * Stok_Aktif saat SO dibuat tidak dihitung ulang sebagai post-count.
  *
  * @param {Object} record Baris Stock_Opname.
  * @return {{ms: number, hasTime: boolean, text: string, source: string}} Cut-off.
@@ -218,13 +247,30 @@ function resolveOpnameCountCutoff_(record) {
   if (!record) return { ms: 0, hasTime: false, text: '', source: '' };
 
   const aktual = parseOpnameDateValue_(record.Tgl_Aktual);
-  if (aktual.ms > 0) {
-    return { ms: aktual.ms, hasTime: aktual.hasTime, text: aktual.text, source: 'Tgl_Aktual' };
+  if (aktual.ms > 0 && aktual.hasTime) {
+    return { ms: aktual.ms, hasTime: true, text: aktual.text, source: 'Tgl_Aktual' };
+  }
+
+  const snapTs = extractOpnameSnapshotTs_(record.Catatan || record.catatan || '');
+  if (snapTs) {
+    const snap = parseOpnameDateValue_(snapTs);
+    if (snap.ms > 0) {
+      return { ms: snap.ms, hasTime: true, text: snap.text, source: 'SNAP_TS' };
+    }
   }
 
   const tanggal = parseOpnameDateValue_(record.Tanggal_SO);
+  if (tanggal.ms > 0 && tanggal.hasTime) {
+    return { ms: tanggal.ms, hasTime: true, text: tanggal.text, source: 'Tanggal_SO' };
+  }
+
+  // Legacy date-only (tanpa jam / tanpa SNAP_TS): cutoff tidak dipakai untuk
+  // menyertakan transaksi same-day.
+  if (aktual.ms > 0) {
+    return { ms: aktual.ms, hasTime: false, text: aktual.text, source: 'Tgl_Aktual_DATE_ONLY' };
+  }
   if (tanggal.ms > 0) {
-    return { ms: tanggal.ms, hasTime: tanggal.hasTime, text: tanggal.text, source: 'Tanggal_SO' };
+    return { ms: tanggal.ms, hasTime: false, text: tanggal.text, source: 'Tanggal_SO_DATE_ONLY' };
   }
 
   return { ms: 0, hasTime: false, text: '', source: '' };
@@ -350,34 +396,55 @@ function normalizeOpnameCutoff_(cutOff) {
 }
 
 /**
- * Transaksi dihitung bila terjadi pada hari cut-off atau sesudahnya. Bila
- * kedua nilai punya jam spesifik, perbandingan memakai jam tersebut (>=).
- * Bila salah satu date-only, perbandingan diturunkan ke granularity hari.
+ * Transaksi outbound dihitung sebagai post-count hanya bila benar-benar terjadi
+ * SETELAH baseline/hitung SO.
+ *
+ * Aturan anti double-deduction:
+ * - Kedua waktu punya jam: hitung hanya jika transaction.ms > cutoff.ms.
+ *   (<= cutoff berarti transaksi sudah tercermin pada Stok_Aktif saat snapshot SO.)
+ * - Cutoff date-only (legacy, tanpa jam/SNAP_TS): JANGAN hitung transaksi same-day,
+ *   karena Stok_Sistem SO sudah diambil dari Stok_Aktif yang sudah terpotong PICK.
+ *   Transaksi hari berikutnya tetap dihitung.
+ * - Cutoff punya jam tapi transaksi date-only: same-day tidak bisa dibuktikan setelah
+ *   cutoff => exclude same-day; hari berikutnya dihitung.
  *
  * @param {{ms: number, hasTime: boolean}} transaction Waktu outbound.
- * @param {{ms: number, hasTime: boolean}} cutOff Waktu hitung fisik SO.
- * @return {boolean} True bila transaksi masuk perhitungan.
+ * @param {{ms: number, hasTime: boolean}} cutOff Waktu baseline/hitung fisik SO.
+ * @return {boolean} True bila transaksi masuk perhitungan post-count.
  */
 function isOutboundAfterCutoff_(transaction, cutOff) {
   if (!(transaction.ms > 0) || !(cutOff.ms > 0)) return false;
-  if (cutOff.hasTime && transaction.hasTime) return transaction.ms >= cutOff.ms;
+
+  if (cutOff.hasTime && transaction.hasTime) {
+    return transaction.ms > cutOff.ms;
+  }
 
   const dayMs = 86400000;
-  return Math.floor(transaction.ms / dayMs) >= Math.floor(cutOff.ms / dayMs);
+  const txDay = Math.floor(transaction.ms / dayMs);
+  const cutDay = Math.floor(cutOff.ms / dayMs);
+
+  // Cutoff date-only (legacy) atau transaksi date-only: same-day ambiguous => EXCLUDE.
+  return txDay > cutDay;
 }
 
 /**
- * Kumpulkan transaksi outbound stock-out untuk satu SKU yang terjadi pada
- * hari hitung fisik SO atau sesudahnya. Duplikat baris dengan ID_Outbound
- * yang sama dihitung sekali agar potongan tidak dobel.
+ * Kumpulkan transaksi outbound stock-out untuk satu SKU yang terjadi SETELAH
+ * cutoff/baseline SO. Duplikat baris dengan ID_Outbound yang sama dihitung
+ * sekali agar potongan tidak dobel.
+ *
+ * Guard anti double-deduction:
+ * - Hanya transaksi dengan waktu > cutoff (aturan isOutboundAfterCutoff_).
+ * - Jika Kartu_Stok sudah punya mutasi OUTBOUND untuk ID_Outbound+SKU dengan
+ *   timestamp <= cutoff, transaksi dianggap sudah tercermin pada snapshot SO.
  *
  * @param {Object} outboundRecords Hasil readSheetRecords_ Outbound_Log.
  * @param {string} kodeSku Kode SKU SO.
  * @param {*} cutOff Objek cut-off dari resolveOpnameCountCutoff_ atau milidetik.
  * @param {string} warehouse Kode gudang operasional (EPIC/GEA).
+ * @param {Object=} kartuRecords Opsional hasil readSheetRecords_ Kartu_Stok.
  * @return {Array<Object>} Log transaksi pasca-hitung terurut terbaru dulu.
  */
-function collectPostCountOutboundLogs_(outboundRecords, kodeSku, cutOff, warehouse) {
+function collectPostCountOutboundLogs_(outboundRecords, kodeSku, cutOff, warehouse, kartuRecords) {
   const collected = [];
   const seen = {};
   const sku = normalizeText_(kodeSku).toUpperCase();
@@ -385,6 +452,23 @@ function collectPostCountOutboundLogs_(outboundRecords, kodeSku, cutOff, warehou
   const cutoff = normalizeOpnameCutoff_(cutOff);
 
   if (!outboundRecords || !outboundRecords.rows || !sku || !(cutoff.ms > 0)) return collected;
+
+  // Guard ledger: OUTBOUND yang sudah tercatat di Kartu_Stok pada/ sebelum cutoff
+  // berarti stok sudah terpotong sebelum snapshot SO -> jangan dihitung post-count.
+  var outboundLedgerBeforeCutoff = {};
+  if (kartuRecords && kartuRecords.rows && cutoff.ms > 0) {
+    kartuRecords.rows.forEach(function (kRow) {
+      var kRecord = kRow.record || {};
+      var jenis = normalizeText_(kRecord.Jenis_Transaksi).toUpperCase();
+      if (jenis !== 'OUTBOUND') return;
+      if (normalizeText_(kRecord.Kode_SKU).toUpperCase() !== sku) return;
+      var ref = normalizeText_(kRecord.Referensi_ID).toUpperCase();
+      if (!ref) return;
+      var t = parseOpnameDateValue_(kRecord.Tanggal);
+      if (!(t.ms > 0)) return;
+      if (t.ms <= cutoff.ms) outboundLedgerBeforeCutoff[ref + '|' + sku] = true;
+    });
+  }
 
   outboundRecords.rows.forEach(function (row) {
     const record = row.record || {};
@@ -405,6 +489,14 @@ function collectPostCountOutboundLogs_(outboundRecords, kodeSku, cutOff, warehou
     const id = normalizeText_(record.ID_Outbound).toUpperCase();
     const dedupeKey = entitas + '|' + (id || ('ROW-' + row.rowNumber)) + '|' + sku;
     if (seen[dedupeKey]) return;
+
+    // Jika ledger OUTBOUND sudah tercatat <= cutoff, transaksi ini sudah
+    // memotong stok sebelum snapshot SO dan tidak boleh jadi post-count.
+    const noDo = normalizeText_(record.No_DO).toUpperCase();
+    if (outboundLedgerBeforeCutoff[id + '|' + sku] || (noDo && outboundLedgerBeforeCutoff[noDo + '|' + sku])) {
+      return;
+    }
+
     seen[dedupeKey] = true;
 
     collected.push({
@@ -508,15 +600,16 @@ function buildRunningOpnameValues_(record, logs, saldoAktif) {
  * @param {Object} outboundRecords Outbound_Log yang sudah dibaca sekali.
  * @param {string} warehouse Kode gudang operasional (EPIC/GEA).
  * @param {number} saldoAktif Stok_Aktif SKU terkini (opsional).
+ * @param {Object=} kartuRecords Opsional Kartu_Stok untuk guard anti double-deduction.
  * @return {Object} Baris SO yang diperkaya.
  */
-function decorateOpnameRecord_(record, outboundRecords, warehouse, saldoAktif) {
+function decorateOpnameRecord_(record, outboundRecords, warehouse, saldoAktif, kartuRecords) {
   const aktif = isRunningOpnameStatus_(record.Status_SO);
   const cutoff = aktif
     ? resolveOpnameCountCutoff_(record)
     : { ms: 0, hasTime: false, text: '', source: '' };
   const logs = aktif
-    ? collectPostCountOutboundLogs_(outboundRecords, record.Kode_SKU, cutoff, warehouse)
+    ? collectPostCountOutboundLogs_(outboundRecords, record.Kode_SKU, cutoff, warehouse, kartuRecords)
     : [];
 
   return Object.assign({}, record, buildRunningOpnameValues_(record, logs, saldoAktif), {
@@ -582,12 +675,13 @@ function getPendingOpname(ctx) {
   const spreadsheet = getWarehouseSpreadsheet_(warehouse);
   const records = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.STOCK_OPNAME);
   const outboundRecords = readSheetRecords_(spreadsheet, CONFIG.TABS.OUTBOUND_LOG);
+  const kartuRecords = readSheetRecords_(spreadsheet, CONFIG.TABS.KARTU_STOK);
   const itemNameMap = buildOpnameItemNameMap_(spreadsheet);
   const sistemAktifMap = buildOpnameSistemAktifMap_(spreadsheet);
   const decorated = records.rows.map(function (row) {
     const record = applyOpnameItemName_(row, itemNameMap, records, true);
     const saldoAktif = sistemAktifMap[normalizeText_(record.Kode_SKU).toUpperCase()];
-    return decorateOpnameRecord_(record, outboundRecords, warehouse, saldoAktif);
+    return decorateOpnameRecord_(record, outboundRecords, warehouse, saldoAktif, kartuRecords);
   });
 
   const pendingItems = decorated
@@ -912,6 +1006,7 @@ function createOpnameOrder(ctx) {
 
     const skippedSkus = [];
     const toCreate = [];
+    const snapshotTimestamp = currentTimestamp_();
     candidates.forEach(function (row) {
       const sku = normalizeText_(row.record.Kode_SKU);
       const key = sku.toUpperCase();
@@ -927,6 +1022,13 @@ function createOpnameOrder(ctx) {
         Approved_By: '',
         Tgl_Adjustment: ''
       };
+
+      // Simpan waktu snapshot baseline SO pada kolom Catatan (eksisting) agar
+      // post-count tidak mengurangkan ulang outbound PICK same-day yang sudah
+      // tercermin pada Stok_Aktif saat snapshot diambil.
+      if (Object.prototype.hasOwnProperty.call(opnameRecords.headerIndex, 'Catatan')) {
+        record.Catatan = ensureOpnameSnapshotNote_('', snapshotTimestamp);
+      }
 
       if (Object.prototype.hasOwnProperty.call(opnameRecords.headerIndex, 'Nama_Barang')) {
         const payloadName = payloadNameBySku[key] || '';
@@ -1160,7 +1262,8 @@ function approveOrRejectOpname(ctx) {
       readSheetRecords_(spreadsheet, CONFIG.TABS.OUTBOUND_LOG),
       kodeSku,
       resolveOpnameCountCutoff_(opnameRow.record),
-      warehouse
+      warehouse,
+      readSheetRecords_(spreadsheet, CONFIG.TABS.KARTU_STOK)
     );
     qtyPickedBerjalan = sumPostCountQty_(postCountLogs);
     stokFisikBerjalan = Math.max(0, stokFisikAwal - qtyPickedBerjalan);
@@ -1385,6 +1488,7 @@ function syncRekapSoMaster_(workspaceKey, sessionSummary) {
   const source = sessionSummary && sessionSummary.records
     ? sessionSummary.records : opnameRecords.rows;
   const outboundRecords = readSheetRecords_(warehouseSpreadsheet, CONFIG.TABS.OUTBOUND_LOG);
+  const kartuRecords = readSheetRecords_(warehouseSpreadsheet, CONFIG.TABS.KARTU_STOK);
   const itemNameMap = buildOpnameItemNameMap_(warehouseSpreadsheet);
   const sistemAktifMap = buildOpnameSistemAktifMap_(warehouseSpreadsheet);
   const runningCache = {};
@@ -1416,7 +1520,7 @@ function syncRekapSoMaster_(workspaceKey, sessionSummary) {
 
     if (!Object.prototype.hasOwnProperty.call(runningCache, key)) {
       const logs = isRunningOpnameStatus_(row.Status_SO)
-        ? collectPostCountOutboundLogs_(outboundRecords, row.Kode_SKU, cutoff, warehouse)
+        ? collectPostCountOutboundLogs_(outboundRecords, row.Kode_SKU, cutoff, warehouse, kartuRecords)
         : [];
       runningCache[key] = { logs: logs, values: buildRunningOpnameValues_(row, logs, saldoAktif) };
     }
@@ -1774,6 +1878,7 @@ function decideSoDashboardSession(ctx) {
 
     let stockRecords = null;
     let outboundRecords = null;
+    let kartuRecords = null;
     let stockSnapshot = null;
     let kartuSheet = null;
     let kartuSnapshot = null;
@@ -1790,6 +1895,7 @@ function decideSoDashboardSession(ctx) {
         stockBySku[key] = row;
       });
       outboundRecords = readSheetRecords_(spreadsheet, CONFIG.TABS.OUTBOUND_LOG);
+      kartuRecords = readSheetRecords_(spreadsheet, CONFIG.TABS.KARTU_STOK);
     }
 
     pending.forEach(function (entry) {
@@ -1823,7 +1929,8 @@ function decideSoDashboardSession(ctx) {
           outboundRecords,
           kodeSku,
           resolveOpnameCountCutoff_(entry.record),
-          warehouse
+          warehouse,
+          kartuRecords
         );
         qtyPickedBerjalan = sumPostCountQty_(postCountLogs);
         stokFisikBerjalan = Math.max(0, stokFisikAwal - qtyPickedBerjalan);

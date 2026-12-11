@@ -138,13 +138,13 @@
       '<div class="card opname-detail-card" id="opname-post-card">' +
         '<div class="card__head">' +
           '<div>' +
-            '<h3>Log Transaksi Keluar Setelah Hitung Fisik (SO Berjalan)</h3>' +
-            '<p>Bukti transaksi outbound yang otomatis memotong Stok Sistem dan Stok Fisik pada angka monitoring SO.</p>' +
+            '<h3>Log Transaksi Keluar Setelah Perintah/Hitung SO (SO Berjalan)</h3>' +
+            '<p>Bukti transaksi outbound yang terjadi setelah perintah/hitung SO dibuat dan otomatis memotong angka monitoring SO (bukan outbound sebelum snapshot SO).</p>' +
           '</div>' +
           '<span class="pill pill--muted" id="opname-post-count">0 transaksi</span>' +
         '</div>' +
         '<div class="toolbar">' +
-          '<select id="opname-post-filter" class="select select--sm" aria-label="Filter SKU log pasca-hitung">' +
+          '<select id="opname-post-filter" class="select select--sm" aria-label="Filter SKU log mutasi keluar pasca-SO">' +
             '<option value="">Semua SKU</option>' +
           '</select>' +
           '<span class="toolbar__spacer"></span>' +
@@ -161,7 +161,7 @@
               '<th class="num">QTY KELUAR</th>' +
               '<th>KETERANGAN POTONGAN</th>' +
             '</tr></thead>' +
-            '<tbody id="opname-post-body">' + ui.tableEmptyRow(POST_COLSPAN, 'Belum ada transaksi outbound setelah waktu hitung fisik SO.') + '</tbody>' +
+            '<tbody id="opname-post-body">' + ui.tableEmptyRow(POST_COLSPAN, 'Belum ada transaksi outbound setelah perintah/hitung SO dibuat.') + '</tbody>' +
           '</table>' +
         '</div>' +
         '<div id="opname-post-pagination" class="table-pagination" style="margin-top:10px;"></div>' +
@@ -373,14 +373,14 @@
     return '<div class="muted">' + ui.esc(shown) + '</div>';
   }
 
-  /** Badge ringkas untuk baris SO yang terkena outbound pasca-hitung. */
+  /** Badge ringkas untuk baris SO yang terkena outbound setelah perintah/hitung SO. */
   function runningBadge(item) {
     var qty = ui.num(item && item.Qty_Picked_Berjalan);
     if (!(qty > 0)) return '';
 
     var awal = item.Stok_Fisik_Awal !== undefined && item.Stok_Fisik_Awal !== ''
       ? item.Stok_Fisik_Awal : item.Stok_Sistem;
-    var text = '−' + ui.formatNumber(qty) + ' picked pasca-hitung (' +
+    var text = '−' + ui.formatNumber(qty) + ' picked setelah SO (' +
       ui.formatQty(awal) + ' → ' + ui.formatQty(item.Stok_Fisik) + ')';
     var logs = Array.isArray(item.Post_Count_Transactions) ? item.Post_Count_Transactions : [];
     var detail = logs.map(function (log) {
@@ -867,7 +867,7 @@
     var qtyBerjalan = ui.num(item.Qty_Picked_Berjalan);
     var catatanBerjalan = qtyBerjalan > 0
       ? ' Nilai tersebut sudah termasuk potongan <strong>' + ui.formatNumber(qtyBerjalan) +
-        '</strong> unit dari transaksi outbound pasca-hitung.'
+        '</strong> unit dari transaksi outbound yang terjadi setelah perintah/hitung SO dibuat.'
       : '';
     var body = soDetail(item) +
       '<div class="confirm-panel ' + (diff === 0 ? 'confirm-panel--success' : 'confirm-panel--warning') + '">' +

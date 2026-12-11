@@ -896,6 +896,7 @@ function createPicking(ctx) {
     const record = {
       ID_Outbound: idOutbound,
       Tanggal_Order: tanggalOrder,
+      Tanggal_Pick: tanggalOrder,
       No_DO: noDo,
       Tujuan_Customer: tujuanCustomer,
       Kode_SKU: stock.kodeSku || kodeSku,
@@ -2056,6 +2057,12 @@ function applyOutboundStatusChangeLocked_(spreadsheet, outboundRecords, changes,
         let value = row.record[header] === undefined ? '' : row.record[header];
 
         if (header === 'Status_Kirim') value = targetStatus;
+
+        // Timestamp realisasi PICK: isi saat pertama kali masuk status PICK/PICKING/PICKED.
+        // Jangan menimpa nilai yang sudah ada; tanpa perubahan header sheet.
+        if (header === 'Tanggal_Pick' && isOutboundPickStatus_(targetStatus) && !normalizeText_(row.record.Tanggal_Pick)) {
+          value = timestamp;
+        }
 
         if (header === 'Tanggal_Dispatch' && isDispatchStage &&
             (change.forceDispatchDate || !normalizeText_(row.record.Tanggal_Dispatch))) {
