@@ -233,15 +233,26 @@
     var status = String(item && item.Status_Sesi || '').toUpperCase();
     return ['DRAFT', 'PENDING_APPROVAL', 'SUBMITTED', 'OPEN', 'PENDING'].indexOf(status) >= 0;
   }
+  function parseDateOnlyLocal(value) {
+    var text = String(value == null ? '' : value).trim();
+    var m = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? (m[1] + '-' + m[2] + '-' + m[3]) : '';
+  }
   function filtered() {
     return items.filter(function (item) {
-      var ent = $('filter-entity').value, type = $('filter-type').value, period = $('filter-period').value, status = $('filter-status').value;
+      var ent = $('filter-entity').value, type = $('filter-type').value, status = $('filter-status').value;
+      var dari = parseDateOnlyLocal($('filter-date-from') && $('filter-date-from').value);
+      var sampai = parseDateOnlyLocal($('filter-date-to') && $('filter-date-to').value);
       if (ent && item.Entitas !== ent) return false;
       if (type && item.Jenis_SO !== type) return false;
       if (status && item.Status_Sesi !== status) return false;
-      // Sesi aktif (DRAFT/PENDING_APPROVAL) selalu tampil lintas bulan;
-      // sesi final (APPROVED/REJECTED) difilter berdasarkan Periode/Tanggal SO.
-      if (period && !isOpenSession(item) && monthOf(sessionDate(item)) !== period) return false;
+      // Sesi aktif selalu tampil lintas rentang; sesi final difilter berdasarkan Tanggal/Periode SO.
+      if ((dari || sampai) && !isOpenSession(item)) {
+        var tgl = parseDateOnlyLocal(sessionDate(item));
+        if (!tgl) return false;
+        if (dari && tgl < dari) return false;
+        if (sampai && tgl > sampai) return false;
+      }
       return true;
     });
   }
@@ -251,21 +262,15 @@
     info.textContent = message || '';
     info.hidden = !message;
   }
-  function sessionsInMonth(month) {
-    return items.filter(function (item) {
-      return isOpenSession(item) || monthOf(sessionDate(item)) === month;
-    }).length;
-  }
   function updatePeriodInfo() {
-    var select = $('filter-period');
     if (!items.length) {
       setPeriodInfo('Rekap_SO_Master kosong. Klik tombol Selaraskan Rekap di atas untuk menarik data SO.');
       return;
     }
-    if (select && select.value === '') {
-      var current = currentMonthWita();
-      var otherCount = items.filter(function (item) { return monthOf(sessionDate(item)) !== current; }).length;
-      setPeriodInfo('Menampilkan semua periode (' + otherCount + ' sesi tersedia di bulan lain).');
+    var dari = parseDateOnlyLocal($('filter-date-from') && $('filter-date-from').value);
+    var sampai = parseDateOnlyLocal($('filter-date-to') && $('filter-date-to').value);
+    if (!dari && !sampai) {
+      setPeriodInfo('Menampilkan semua periode.');
       return;
     }
     setPeriodInfo('');
@@ -303,20 +308,15 @@
       var data = await WMS.api.request('SO_DASHBOARD_SUMMARY');
       items = data && Array.isArray(data.items) ? data.items : [];
       postLogs = collectPostLogs(data);
-      var select = $('filter-period');
-      var firstLoad = !periodInitialized;
-      var previous = periodInitialized ? select.value : currentMonthWita();
-      var current = currentMonthWita();
-      var options = buildMonthOptions(items, sessionDate, 36);
-      select.innerHTML = options.map(function (option) {
-        return '<option value="' + esc(option.value) + '">' + esc(option.label) + '</option>';
-      }).join('');
-      // Hanya pada pemuatan pertama: bila bulan berjalan tidak punya sesi,
-      // tampilkan semua periode agar data historis tidak terlihat kosong.
-      if (firstLoad && items.length && sessionsInMonth(current) === 0) previous = '';
-      var available = options.some(function (option) { return option.value === previous; });
-      select.value = available ? previous : current;
-      periodInitialized = true;
+      var fromInput = $('filter-date-from');
+      var toInput = $('filter-date-to');
+      if (!periodInitialized && fromInput && toInput) {
+        var today = (WMS.ui && typeof WMS.ui.todayIsoWita === 'function') ? WMS.ui.todayIsoWita() : currentMonthWita() + '-01';
+        var monthStart = (WMS.ui && typeof WMS.ui.monthStartIsoWita === 'function') ? WMS.ui.monthStartIsoWita() : (currentMonthWita() + '-01');
+        fromInput.value = monthStart;
+        toInput.value = today;
+        periodInitialized = true;
+      }
       updatePeriodInfo();
       render(); renderPostLogs(); $('load-state').textContent = items.length + ' sesi';
     } catch (e) { $('load-state').textContent = e.message || 'Gagal memuat rekap.'; }
@@ -414,14 +414,30 @@
     }
   });
   $('back').href = operationalPage();
-  ['filter-entity','filter-type','filter-period','filter-status'].forEach(function (id) {
+  ['filter-entity','filter-type','filter-status'].forEach(function (id) {
     $(id).addEventListener('change', function () {
       sessionsPage = 1;
       if (id === 'filter-entity') postPage = 1;
       render();
-      if (id === 'filter-period') updatePeriodInfo();
       if (id === 'filter-entity') renderPostLogs();
     });
+  });
+  ['filter-date-from','filter-date-to'].forEach(function (id) {
+    var el = $(id);
+    if (!el) return;
+    el.addEventListener('change', function () {
+      sessionsPage = 1;
+      updatePeriodInfo();
+      render();
+    });
+  });
+  var resetDate = $('filter-date-reset');
+  if (resetDate) resetDate.addEventListener('click', function () {
+    if ($('filter-date-from')) $('filter-date-from').value = '';
+    if ($('filter-date-to')) $('filter-date-to').value = '';
+    sessionsPage = 1;
+    updatePeriodInfo();
+    render();
   });
   WMS.ui.bindPagination($('so-sessions-pagination'), {
     onPageChange: function (page) { sessionsPage = page; render(); },

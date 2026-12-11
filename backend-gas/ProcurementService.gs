@@ -248,6 +248,8 @@ function getProcurementList(ctx) {
   const warehouse = resolveWarehouse_(ctx);
   const spreadsheet = getWarehouseSpreadsheet_(warehouse);
   const bulan = normalizeText_(getParam_(ctx, 'bulan') || getParam_(ctx, 'periode'));
+  const dari = parseDateOnly_(getParam_(ctx, 'dari') || getParam_(ctx, 'fromDate')) || '';
+  const sampai = parseDateOnly_(getParam_(ctx, 'sampai') || getParam_(ctx, 'toDate')) || '';
   const search = normalizeText_(getParam_(ctx, 'search'));
 
   // Jalur baca murni: jangan membuat tab atau memigrasikan header di sini.
@@ -299,12 +301,23 @@ function getProcurementList(ctx) {
     return matchesSearchBackend_({ text: text }, search, ['text']);
   });
 
-  // Pengajuan yang masih menunggu approval selalu tampil lintas bulan.
-  const items = filterRecordsByMonthBackend_(searched, bulan, function (doc) {
-    return doc.tanggal;
-  }, function (doc) {
-    return normalizeText_(doc.statusPengajuan).toUpperCase() === 'PENDING_APPROVAL';
-  });
+  let items;
+  if (dari || sampai) {
+    items = searched.filter(function (doc) {
+      var tgl = parseDateOnly_(doc.tanggal);
+      if (!tgl) return false;
+      if (dari && tgl < dari) return false;
+      if (sampai && tgl > sampai) return false;
+      return true;
+    });
+  } else {
+    // Pengajuan yang masih menunggu approval selalu tampil lintas bulan.
+    items = filterRecordsByMonthBackend_(searched, bulan, function (doc) {
+      return doc.tanggal;
+    }, function (doc) {
+      return normalizeText_(doc.statusPengajuan).toUpperCase() === 'PENDING_APPROVAL';
+    });
+  }
 
   return {
     warehouse: warehouse,

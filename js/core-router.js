@@ -168,19 +168,71 @@
     return date + ' · ' + String(parts.hour).padStart(2, '0') + ':' + String(parts.minute).padStart(2, '0');
   }
 
-  function todayIso() {
+  function todayIsoWita() {
     var now = new Date();
-    return now.getFullYear() + '-' +
-      String(now.getMonth() + 1).padStart(2, '0') + '-' +
-      String(now.getDate()).padStart(2, '0');
+    var tz = (typeof WITA_TIME_ZONE !== 'undefined' && WITA_TIME_ZONE) ? WITA_TIME_ZONE : 'Asia/Makassar';
+    try {
+      var parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: tz,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      }).formatToParts(now);
+      var map = {};
+      parts.forEach(function (p) { map[p.type] = p.value; });
+      if (map.year && map.month && map.day) return map.year + '-' + map.month + '-' + map.day;
+    } catch (e) {}
+    var shifted = new Date(now.getTime() + (now.getTimezoneOffset() + 480) * 60000);
+    return shifted.getUTCFullYear() + '-' + String(shifted.getUTCMonth() + 1).padStart(2, '0') + '-' + String(shifted.getUTCDate()).padStart(2, '0');
+  }
+
+  function todayIso() {
+    return todayIsoWita();
+  }
+
+  function monthStartIsoWita() {
+    var today = todayIsoWita();
+    return today ? today.slice(0, 7) + '-01' : '';
+  }
+
+  function nowTimestampWita() {
+    var now = new Date();
+    var tz = (typeof WITA_TIME_ZONE !== 'undefined' && WITA_TIME_ZONE) ? WITA_TIME_ZONE : 'Asia/Makassar';
+    try {
+      var parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz,
+        year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+      }).formatToParts(now);
+      var map = {};
+      parts.forEach(function (p) { map[p.type] = p.value; });
+      if (map.hour === '24') map.hour = '00';
+      if (map.year && map.month && map.day) {
+        return map.year + '-' + map.month + '-' + map.day + ' ' + String(map.hour || '00').padStart(2, '0') + ':' + String(map.minute || '00').padStart(2, '0') + ':' + String(map.second || '00').padStart(2, '0');
+      }
+    } catch (e) {}
+    var shifted = new Date(now.getTime() + (now.getTimezoneOffset() + 480) * 60000);
+    return shifted.getUTCFullYear() + '-' + String(shifted.getUTCMonth() + 1).padStart(2, '0') + '-' + String(shifted.getUTCDate()).padStart(2, '0') + ' ' + String(shifted.getUTCHours()).padStart(2, '0') + ':' + String(shifted.getUTCMinutes()).padStart(2, '0') + ':' + String(shifted.getUTCSeconds()).padStart(2, '0');
+  }
+
+  function formatDateWita(value) {
+    var text = String(value == null ? '' : value).trim();
+    if (!text) return '�?"';
+    var parts = parseDateParts(text);
+    if (!parts) return text;
+    return String(parts.day).padStart(2, '0') + ' ' + (MONTHS[parts.month - 1] || '') + ' ' + parts.year;
+  }
+
+  function formatDateTimeWita(value) {
+    return formatDateTime(value);
   }
 
   function addDaysIso(days) {
-    var date = new Date();
-    date.setDate(date.getDate() + Number(days || 0));
-    return date.getFullYear() + '-' +
-      String(date.getMonth() + 1).padStart(2, '0') + '-' +
-      String(date.getDate()).padStart(2, '0');
+    var base = todayIsoWita();
+    var m = base.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    var date = m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : new Date();
+    date.setUTCDate(date.getUTCDate() + Number(days || 0));
+    return date.getUTCFullYear() + '-' + String(date.getUTCMonth() + 1).padStart(2, '0') + '-' + String(date.getUTCDate()).padStart(2, '0');
   }
 
   ui.esc = esc;
@@ -189,7 +241,12 @@
   ui.formatQty = formatQty;
   ui.formatDate = formatDate;
   ui.formatDateTime = formatDateTime;
+  ui.formatDateWita = formatDateWita;
+  ui.formatDateTimeWita = formatDateTimeWita;
   ui.todayIso = todayIso;
+  ui.todayIsoWita = todayIsoWita;
+  ui.monthStartIsoWita = monthStartIsoWita;
+  ui.nowTimestampWita = nowTimestampWita;
   ui.addDaysIso = addDaysIso;
 
   /* ------------------------------------------------------------------------

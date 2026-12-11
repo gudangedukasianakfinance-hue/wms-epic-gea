@@ -843,6 +843,61 @@ function parseDateOnly_(value) {
 }
 
 /**
+ * Parse tanggal/jam ke epoch ms dengan asumsi WITA (Asia/Makassar, UTC+8)
+ * bila string tidak memiliki offset zona waktu eksplisit.
+ *
+ * @param {*} value Date/number/string tanggal-jam.
+ * @return {number} Epoch milliseconds, atau 0 bila tidak valid.
+ */
+function parseWitaDateTimeMs_(value) {
+  if (value instanceof Date && !isNaN(value.getTime())) return value.getTime();
+  if (typeof value === 'number' && isFinite(value)) {
+    const ms = Math.round((value - 25569) * 86400 * 1000);
+    return isFinite(ms) ? ms : 0;
+  }
+  const text = normalizeText_(value);
+  if (!text) return 0;
+
+  // String dengan offset/Z eksplisit: serahkan ke parser native.
+  const hasExplicitTz = /(?:Z|[+\-]\d{2}:?\d{2})$/i.test(text);
+  if (hasExplicitTz) {
+    const parsedTz = new Date(text);
+    return isNaN(parsedTz.getTime()) ? 0 : parsedTz.getTime();
+  }
+
+  const m = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/);
+  if (m) {
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    const hh = Number(m[4] || 0);
+    const mm = Number(m[5] || 0);
+    const ss = Number(m[6] || 0);
+    if (mo < 1 || mo > 12 || d < 1 || d > 31 || hh > 23 || mm > 59 || ss > 59) return 0;
+    // Interpretasi komponen sebagai WITA (UTC+8): kurangi 8 jam dari UTC.
+    return Date.UTC(y, mo - 1, d, hh - 8, mm, ss);
+  }
+
+  const dmy = text.match(/^(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/);
+  if (dmy) {
+    const first = Number(dmy[1]);
+    const second = Number(dmy[2]);
+    const year = Number(dmy[3]);
+    const day = first > 12 ? first : (second > 12 ? second : first);
+    const month = first > 12 ? second : (second > 12 ? first : second);
+    const hh = Number(dmy[4] || 0);
+    const mm = Number(dmy[5] || 0);
+    const ss = Number(dmy[6] || 0);
+    if (month < 1 || month > 12 || day < 1 || day > 31) return 0;
+    return Date.UTC(year, month - 1, day, hh - 8, mm, ss);
+  }
+
+  // Fallback: parse native (bisa tergantung runtime) lalu kembalikan ms.
+  const parsed = new Date(text);
+  return isNaN(parsed.getTime()) ? 0 : parsed.getTime();
+}
+
+/**
  * Nomor bulan (1–12) dari nama bulan Indonesia/Inggris, lengkap maupun singkat.
  * Contoh: "Januari"/"Jan"/"Januari", "Agustus"/"Agu"/"Agt", "Desember"/"Des".
  *

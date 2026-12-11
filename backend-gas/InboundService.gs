@@ -434,6 +434,8 @@ function getInboundList(ctx) {
   const records = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.INBOUND_LOG);
   const tanggalColumn = records.headerIndex.Tanggal;
   const bulan = normalizeText_(getParam_(ctx, 'bulan') || getParam_(ctx, 'periode'));
+  const dari = parseDateOnly_(getParam_(ctx, 'dari') || getParam_(ctx, 'fromDate')) || '';
+  const sampai = parseDateOnly_(getParam_(ctx, 'sampai') || getParam_(ctx, 'toDate')) || '';
   const search = normalizeText_(getParam_(ctx, 'search'));
 
   // Nilai mentah Tanggal dipakai agar pengurutan tetap akurat untuk sel Date.
@@ -466,12 +468,23 @@ function getInboundList(ctx) {
     ]);
   });
 
-  // Antrean yang belum PUTAWAY_COMPLETED selalu tampil lintas bulan.
-  const visibleEntries = filterRecordsByMonthBackend_(searched, bulan, function (record) {
-    return record.Tanggal;
-  }, function (record) {
-    return normalizeText_(record.Status_Inbound).toUpperCase() !== 'PUTAWAY_COMPLETED';
-  });
+  let visibleEntries;
+  if (dari || sampai) {
+    visibleEntries = searched.filter(function (row) {
+      var tgl = parseDateOnly_(row.record.Tanggal);
+      if (!tgl) return false;
+      if (dari && tgl < dari) return false;
+      if (sampai && tgl > sampai) return false;
+      return true;
+    });
+  } else {
+    // Antrean yang belum PUTAWAY_COMPLETED selalu tampil lintas bulan.
+    visibleEntries = filterRecordsByMonthBackend_(searched, bulan, function (record) {
+      return record.Tanggal;
+    }, function (record) {
+      return normalizeText_(record.Status_Inbound).toUpperCase() !== 'PUTAWAY_COMPLETED';
+    });
+  }
 
   let pendingCount = 0;
   let completedCount = 0;

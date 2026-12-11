@@ -151,13 +151,11 @@
               '<option value="TRANSFER">Transfer Antar-Gudang</option>' +
               '<option value="OPNAME">Stock Opname / Adjustment</option>' +
             '</select>' +
-            '<input type="date" id="kartu-dari" class="input input--sm" aria-label="Tanggal dari kartu stok" title="Tanggal dari">' +
-            '<input type="date" id="kartu-sampai" class="input input--sm" aria-label="Tanggal sampai kartu stok" title="Tanggal sampai">' +
-            '<select id="kartu-month-filter" class="select select--sm" aria-label="Filter bulan kartu stok">' +
-              ui.monthOptionsHtml(monthSeedItems().concat(state.kartuItems), kartuMonthDate, state.kartuMonth, 36) +
-            '</select>' +
+            '<input type="date" id="kartu-dari" class="input input--sm" aria-label="Dari Tanggal kartu stok" title="Dari Tanggal">' +
+            '<input type="date" id="kartu-sampai" class="input input--sm" aria-label="Sampai Tanggal kartu stok" title="Sampai Tanggal">' +
+            '<button type="button" id="kartu-date-reset" class="btn btn--ghost btn--sm">Semua</button>' +
             '<span class="toolbar__spacer"></span>' +
-            '<span class="toolbar__note">Urut kronologis - <code>Kartu_Stok</code> - Tanpa filter spesifik dibatasi 300 mutasi terbaru. Gunakan Dari/Sampai atau SKU untuk mempersempit data.</span>' +
+            '<span class="toolbar__note">Urut kronologis - <code>Kartu_Stok</code> - Tanpa filter spesifik dibatasi 300 mutasi terbaru. Gunakan rentang Dari/Sampai atau SKU untuk mempersempit data.</span>' +
           '</div>' +
           '<div id="kartu-limit-banner" role="status" aria-live="polite" hidden style="margin:12px 0;padding:12px 14px;border:1px solid #f59e0b;border-left:4px solid #f59e0b;border-radius:10px;background:#fffbeb;color:#92400e;font-size:13px;line-height:1.45;">' +
             '<strong>Data dibatasi 300 mutasi terbaru (batas server).</strong> Gunakan filter Tanggal Dari/Sampai atau pilih SKU tertentu untuk mempersempit riwayat.' +
@@ -489,38 +487,11 @@
   }
 
   function kartuMonthFilteredItems() {
-    return ui.filterByMonth(state.kartuItems, state.kartuMonth, kartuMonthDate);
+    return (state.kartuItems || []).slice();
   }
 
-  function refreshKartuMonthOptions() {
-    var select = panel && panel.querySelector('#kartu-month-filter');
-    if (!select) return;
-    select.innerHTML = ui.monthOptionsHtml(monthSeedItems().concat(state.kartuItems), kartuMonthDate, state.kartuMonth, 36);
-    ensureKartuAllMonthOption(select);
-    var values = Array.prototype.map.call(select.options, function (option) { return option.value; });
-    if (state.kartuMonth && values.indexOf(state.kartuMonth) === -1) state.kartuMonth = ui.currentMonthWita();
-    select.value = state.kartuMonth;
-  }
-
-  /**
-   * Pastikan dropdown bulan Kartu Stok selalu punya opsi "Semua Bulan"
-   * (value="") agar user dapat melihat seluruh histori lintas bulan. Opsi ini
-   * biasanya sudah dibuat oleh ui.monthOptionsHtml; guard ini mencegah
-   * duplikasi sekaligus menjamin ketersediaannya.
-   *
-   * @param {HTMLSelectElement} select Dropdown filter bulan.
-   */
-  function ensureKartuAllMonthOption(select) {
-    if (!select) return;
-    var hasAll = Array.prototype.some.call(select.options, function (option) {
-      return String(option.value) === '';
-    });
-    if (hasAll) return;
-    var option = document.createElement('option');
-    option.value = '';
-    option.textContent = 'Semua Bulan';
-    select.insertBefore(option, select.firstChild);
-  }
+  function refreshKartuMonthOptions() { /* month dropdown dihapus; rentang kalender digunakan */ }
+  function ensureKartuAllMonthOption() { /* no-op */ }
 
   /**
    * Teks pencarian satu baris kartu stok (dipakai filter dari array penuh).
@@ -674,6 +645,14 @@
     var select = panel && panel.querySelector('#kartu-sku');
     var dariEl = panel && panel.querySelector('#kartu-dari');
     var sampaiEl = panel && panel.querySelector('#kartu-sampai');
+
+    // Default awal: bulan berjalan WITA s/d hari ini WITA.
+    if (dariEl && sampaiEl && !dariEl.value && !sampaiEl.value && !state.kartuDateInitialized) {
+      dariEl.value = (ui.monthStartIsoWita && ui.monthStartIsoWita()) || '';
+      sampaiEl.value = (ui.todayIsoWita && ui.todayIsoWita()) || ui.todayIso();
+      state.kartuDateInitialized = true;
+    }
+
     state.kartuSku = select ? String(select.value || '').trim().toUpperCase() : '';
     state.kartuDari = dariEl ? String(dariEl.value || '').trim() : '';
     state.kartuSampai = sampaiEl ? String(sampaiEl.value || '').trim() : '';
@@ -681,7 +660,7 @@
     if (!opts.silent && !state.kartuLoaded && tbody) tbody.innerHTML = ui.tableLoadingRow(KARTU_COLSPAN, 4);
 
     try {
-      var kartuParams = { bulan: state.kartuMonth };
+      var kartuParams = {};
       if (state.kartuSku) kartuParams.kodeSku = state.kartuSku;
       if (state.kartuDari) kartuParams.dari = state.kartuDari;
       if (state.kartuSampai) kartuParams.sampai = state.kartuSampai;
@@ -1187,14 +1166,7 @@
       });
     }
 
-    var kartuMonthFilter = root.querySelector('#kartu-month-filter');
-    if (kartuMonthFilter) {
-      kartuMonthFilter.addEventListener('change', function () {
-        state.kartuMonth = String(kartuMonthFilter.value || '');
-        state.kartuPage = 1;
-        loadKartu({ silent: true });
-      });
-    }
+    // kartu-month-filter dihapus; rentang kalender (Dari/Sampai) dipakai.
 
     var kartuDari = root.querySelector('#kartu-dari');
     if (kartuDari) {
@@ -1208,6 +1180,18 @@
     if (kartuSampai) {
       kartuSampai.addEventListener('change', function () {
         state.kartuSampai = String(kartuSampai.value || '').trim();
+        state.kartuPage = 1;
+        loadKartu({ silent: true });
+      });
+    }
+    var kartuDateReset = root.querySelector('#kartu-date-reset');
+    if (kartuDateReset) {
+      kartuDateReset.addEventListener('click', function () {
+        if (kartuDari) kartuDari.value = '';
+        if (kartuSampai) kartuSampai.value = '';
+        state.kartuDari = '';
+        state.kartuSampai = '';
+        state.kartuDateInitialized = true;
         state.kartuPage = 1;
         loadKartu({ silent: true });
       });

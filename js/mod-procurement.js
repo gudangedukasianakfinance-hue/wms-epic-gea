@@ -31,7 +31,8 @@
   var state = { items: [], loaded: false, page: 1, pageSize: (ui.DEFAULT_PAGE_SIZE || 10) };
   var panel = null;
   var filterCtl = null;
-  var activeMonth = ui.currentMonthWita();
+  var dateFrom = (ui.monthStartIsoWita && ui.monthStartIsoWita()) || (ui.todayIso ? (ui.currentMonthWita ? ui.currentMonthWita() + '-01' : '') : '');
+  var dateTo = (ui.todayIsoWita && ui.todayIsoWita()) || (ui.todayIso && ui.todayIso()) || '';
 
   function procurementMonthDate(doc) {
     return doc && doc.tanggal;
@@ -42,35 +43,24 @@
     return docStatus(doc) === 'PENDING_APPROVAL';
   }
 
+  function parseDateOnlyLocal(value) {
+    var m = String(value == null ? '' : value).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? (m[1] + '-' + m[2] + '-' + m[3]) : '';
+  }
+
   function monthFilteredItems() {
-    return ui.filterByMonth(state.items, activeMonth, procurementMonthDate, isAlwaysVisibleProcurement);
+    if (!dateFrom && !dateTo) return (state.items || []).slice();
+    return (state.items || []).filter(function (doc) {
+      if (isAlwaysVisibleProcurement(doc)) return true;
+      var tgl = parseDateOnlyLocal(procurementMonthDate(doc));
+      if (!tgl) return false;
+      if (dateFrom && tgl < dateFrom) return false;
+      if (dateTo && tgl > dateTo) return false;
+      return true;
+    });
   }
 
-  // Seed 24 bulan historis agar dropdown tetap lengkap walau payload server
-  // hanya berisi bulan berjalan.
-  function monthSeedItems() {
-    var current = ui.currentMonthWita();
-    var year = Number(current.slice(0, 4));
-    var month = Number(current.slice(5, 7));
-    var list = [];
-    for (var i = 0; i < 25; i++) {
-      var y = year;
-      var m = month - i;
-      while (m <= 0) { m += 12; y -= 1; }
-      var value = y + '-' + String(m).padStart(2, '0') + '-01';
-      list.push({ Tanggal: value, tanggal: value, Last_Update: value });
-    }
-    return list;
-  }
-
-  function refreshMonthOptions() {
-    var select = panel && panel.querySelector('#procurement-month-filter');
-    if (!select) return;
-    select.innerHTML = ui.monthOptionsHtml(monthSeedItems().concat(state.items), procurementMonthDate, activeMonth, 36);
-    var values = Array.prototype.map.call(select.options, function (option) { return option.value; });
-    if (activeMonth && values.indexOf(activeMonth) === -1) activeMonth = ui.currentMonthWita();
-    select.value = activeMonth;
-  }
+  function refreshMonthOptions() { /* month dropdown dihapus; rentang kalender digunakan */ }
 
   var MONTH_NAMES = [
     'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
@@ -310,9 +300,9 @@
             '<option value="REJECTED">Ditolak</option>' +
             '<option value="CANCELLED">Dibatalkan (Cancelled)</option>' +
           '</select>' +
-          '<select id="procurement-month-filter" class="select select--sm" aria-label="Filter bulan pengajuan">' +
-            ui.monthOptionsHtml(monthSeedItems().concat(state.items), procurementMonthDate, activeMonth, 36) +
-          '</select>' +
+          '<input type="date" id="procurement-date-from" class="input input--sm" aria-label="Dari Tanggal pengajuan" title="Dari Tanggal">' +
+          '<input type="date" id="procurement-date-to" class="input input--sm" aria-label="Sampai Tanggal pengajuan" title="Sampai Tanggal">' +
+          '<button type="button" id="procurement-date-reset" class="btn btn--ghost btn--sm">Semua</button>' +
           '<span class="toolbar__spacer"></span>' +
           '<span class="toolbar__note">Sumber: <code>Pengajuan_Order</code></span>' +
         '</div>' +
@@ -469,11 +459,20 @@
     var gen = ++loadGen;
     var opts = options || {};
     var tbody = panel && panel.querySelector('#procurement-body');
+    var fromEl = panel && panel.querySelector('#procurement-date-from');
+    var toEl = panel && panel.querySelector('#procurement-date-to');
+    if (fromEl && !fromEl.value && dateFrom) fromEl.value = dateFrom;
+    if (toEl && !toEl.value && dateTo) toEl.value = dateTo;
+    dateFrom = fromEl ? String(fromEl.value || '').trim() : dateFrom;
+    dateTo = toEl ? String(toEl.value || '').trim() : dateTo;
 
     if (!opts.silent && !state.loaded && tbody) tbody.innerHTML = ui.tableLoadingRow(COLSPAN, 4);
 
     try {
-      var data = await WMS.api.request('PROCUREMENT_LIST', { bulan: activeMonth });
+      var params = {};
+      if (dateFrom) params.dari = dateFrom;
+      if (dateTo) params.sampai = dateTo;
+      var data = await WMS.api.request('PROCUREMENT_LIST', params);
       if (gen !== loadGen) return;
       state.items = data && Array.isArray(data.items) ? data.items : [];
       state.loaded = true;
@@ -887,7 +886,7 @@
   function openCreate() {
     var user = sessionUser();
     var defaultName = String(user.namaLengkap || user.username || '').trim() || 'Pengaju Internal';
-    var tanggal = ui.todayIso();
+    var tanggal = (ui.todayIsoWita && ui.todayIsoWita()) || (ui.todayIso && ui.todayIso()) || '';
 
     var body = '<form id="procurement-form" class="proc-form proc-form--tanpa" novalidate>' +
       '<div class="form-grid">' +
@@ -1429,7 +1428,7 @@
       pengajuanItemsTable(doc, options) +
       pengajuanSignatureHtml(doc, entity, tanggalSurat) +
       '<p class="footnote">Dokumen ini merupakan pengajuan internal (PR) dan tidak memerlukan kontrak vendor. ' +
-        'Dicetak dari WMS Terpadu pada ' + ui.esc(new Date().toLocaleString('id-ID')) + '.</p>';
+        'Dicetak dari WMS Terpadu pada ' + ui.esc(new Date().toLocaleString('id-ID', { timeZone: 'Asia/Makassar' })) + ' WITA.</p>';
 
     var title = 'Form Pengajuan Pemesanan Barang' + (options && options.hidePrice === true ? ' (Tanpa Harga)' : '');
     return printPageHtml(title, doc.noSurat, body);
@@ -1580,7 +1579,7 @@
       '</ol>' +
 
       kesepakatanSignatureHtml(doc, entity, tanggalSurat) +
-      '<p class="footnote">' + approvedNote + ' Dokumen dicetak dari WMS Terpadu pada ' + ui.esc(new Date().toLocaleString('id-ID')) + '.</p>';
+      '<p class="footnote">' + approvedNote + ' Dokumen dicetak dari WMS Terpadu pada ' + ui.esc(new Date().toLocaleString('id-ID', { timeZone: 'Asia/Makassar' })) + ' WITA.</p>';
 
     var title = 'Surat Kesepakatan' + (hidePrice ? ' (Tanpa Harga)' : '');
     return printPageHtml(title, doc.noSurat, body);
@@ -1945,12 +1944,12 @@
       }
     });
 
-    var monthFilter = root.querySelector('#procurement-month-filter');
-    if (monthFilter) monthFilter.addEventListener('change', function () {
-      activeMonth = String(monthFilter.value || '');
-      state.page = 1;
-      load({ silent: true });
-    });
+    var fromInput = root.querySelector('#procurement-date-from');
+    var toInput = root.querySelector('#procurement-date-to');
+    if (fromInput) { fromInput.value = dateFrom; fromInput.addEventListener('change', function () { dateFrom = String(fromInput.value || '').trim(); state.page = 1; load({ silent: true }); }); }
+    if (toInput) { toInput.value = dateTo; toInput.addEventListener('change', function () { dateTo = String(toInput.value || '').trim(); state.page = 1; load({ silent: true }); }); }
+    var resetDate = root.querySelector('#procurement-date-reset');
+    if (resetDate) resetDate.addEventListener('click', function () { dateFrom=''; dateTo=''; if(fromInput) fromInput.value=''; if(toInput) toInput.value=''; state.page=1; load({ silent: true }); });
 
     var refreshButton = root.querySelector('[data-action="refresh"]');
     if (refreshButton) refreshButton.addEventListener('click', function () {

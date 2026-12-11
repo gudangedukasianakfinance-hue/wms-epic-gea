@@ -89,6 +89,8 @@ function getOutboundList(ctx) {
   const spreadsheet = getWarehouseSpreadsheet_(warehouse);
   const records = getRequiredSheetRecords_(spreadsheet, CONFIG.TABS.OUTBOUND_LOG);
   const bulan = normalizeText_(getParam_(ctx, 'bulan') || getParam_(ctx, 'periode'));
+  const dari = parseDateOnly_(getParam_(ctx, 'dari') || getParam_(ctx, 'fromDate')) || '';
+  const sampai = parseDateOnly_(getParam_(ctx, 'sampai') || getParam_(ctx, 'toDate')) || '';
   const search = normalizeText_(getParam_(ctx, 'search'));
 
   const rawItems = records.rows.map(function (row) {
@@ -102,7 +104,18 @@ function getOutboundList(ctx) {
     ]);
   });
 
-  const items = filterOutboundByMonth_(searched, bulan);
+  let items;
+  if (dari || sampai) {
+    items = searched.filter(function (item) {
+      var tgl = parseDateOnly_(outboundEffectiveDate_(item));
+      if (!tgl) return false;
+      if (dari && tgl < dari) return false;
+      if (sampai && tgl > sampai) return false;
+      return true;
+    });
+  } else {
+    items = filterOutboundByMonth_(searched, bulan);
+  }
   const summary = summarizeOutboundOrders_(items);
 
   return {

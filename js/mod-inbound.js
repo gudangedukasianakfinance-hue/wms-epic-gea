@@ -16,7 +16,8 @@
   var loadGen = 0;
   var activeStatusTab = 'PENDING_PUTAWAY';
   var activeQcFilter = '';
-  var activeMonth = ui.currentMonthWita();
+  var dateFrom = (ui.monthStartIsoWita && ui.monthStartIsoWita()) || (ui.todayIso ? (ui.currentMonthWita ? ui.currentMonthWita() + '-01' : '') : '');
+  var dateTo = (ui.todayIsoWita && ui.todayIsoWita()) || (ui.todayIso && ui.todayIso()) || '';
   var searchQuery = '';
 
   function inboundMonthDate(item) {
@@ -29,8 +30,21 @@
     return !isCompletedInbound(item);
   }
 
+  function parseDateOnlyLocal(value) {
+    var m = String(value == null ? '' : value).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? (m[1] + '-' + m[2] + '-' + m[3]) : '';
+  }
+
   function monthFilteredItems() {
-    return ui.filterByMonth(state.items, activeMonth, inboundMonthDate, isAlwaysVisibleInbound);
+    if (!dateFrom && !dateTo) return (state.items || []).slice();
+    return (state.items || []).filter(function (item) {
+      if (isAlwaysVisibleInbound(item)) return true;
+      var tgl = parseDateOnlyLocal(inboundMonthDate(item));
+      if (!tgl) return false;
+      if (dateFrom && tgl < dateFrom) return false;
+      if (dateTo && tgl > dateTo) return false;
+      return true;
+    });
   }
 
   // Seed 24 bulan historis agar dropdown tetap lengkap walau payload server
@@ -50,14 +64,7 @@
     return list;
   }
 
-  function refreshMonthOptions() {
-    var select = panel && panel.querySelector('#inbound-month-filter');
-    if (!select) return;
-    select.innerHTML = ui.monthOptionsHtml(monthSeedItems().concat(state.items), inboundMonthDate, activeMonth, 36);
-    var values = Array.prototype.map.call(select.options, function (option) { return option.value; });
-    if (activeMonth && values.indexOf(activeMonth) === -1) activeMonth = ui.currentMonthWita();
-    select.value = activeMonth;
-  }
+  function refreshMonthOptions() { /* month dropdown dihapus; rentang kalender digunakan */ }
 
   /**
    * Normalisasi status Inbound_Log. "PENDING" adalah alias historis untuk
@@ -188,9 +195,9 @@
             '<option value="karantina">Ada karantina</option>' +
             '<option value="lolos">Tanpa karantina</option>' +
           '</select>' +
-          '<select id="inbound-month-filter" class="select select--sm" aria-label="Filter bulan inbound">' +
-            ui.monthOptionsHtml(monthSeedItems().concat(state.items), inboundMonthDate, activeMonth, 36) +
-          '</select>' +
+          '<input type="date" id="inbound-date-from" class="input input--sm" aria-label="Dari Tanggal inbound" title="Dari Tanggal">' +
+          '<input type="date" id="inbound-date-to" class="input input--sm" aria-label="Sampai Tanggal inbound" title="Sampai Tanggal">' +
+          '<button type="button" id="inbound-date-reset" class="btn btn--ghost btn--sm">Semua</button>' +
           '<span class="toolbar__spacer"></span>' +
           '<span class="toolbar__note">Sumber: <code>Inbound_Log</code></span>' +
         '</div>' +
@@ -419,11 +426,20 @@
     var gen = ++loadGen;
     var opts = options || {};
     var tbody = panel && panel.querySelector('#inbound-body');
+    var fromEl = panel && panel.querySelector('#inbound-date-from');
+    var toEl = panel && panel.querySelector('#inbound-date-to');
+    if (fromEl && !fromEl.value && dateFrom) fromEl.value = dateFrom;
+    if (toEl && !toEl.value && dateTo) toEl.value = dateTo;
+    dateFrom = fromEl ? String(fromEl.value || '').trim() : dateFrom;
+    dateTo = toEl ? String(toEl.value || '').trim() : dateTo;
 
     if (!opts.silent && !state.loaded && tbody) tbody.innerHTML = ui.tableLoadingRow(COLSPAN, 5);
 
     try {
-      var data = await WMS.api.request('INBOUND_LIST', { bulan: activeMonth });
+      var params = {};
+      if (dateFrom) params.dari = dateFrom;
+      if (dateTo) params.sampai = dateTo;
+      var data = await WMS.api.request('INBOUND_LIST', params);
       if (gen !== loadGen) return;
       state.items = data && Array.isArray(data.items) ? data.items : [];
       state.loaded = true;
@@ -677,12 +693,12 @@
       state.page = 1;
       renderRows();
     });
-    var monthFilter = root.querySelector('#inbound-month-filter');
-    if (monthFilter) monthFilter.addEventListener('change', function () {
-      activeMonth = String(monthFilter.value || '');
-      state.page = 1;
-      load({ silent: true });
-    });
+    var fromInput = root.querySelector('#inbound-date-from');
+    var toInput = root.querySelector('#inbound-date-to');
+    if (fromInput) { fromInput.value = dateFrom; fromInput.addEventListener('change', function () { dateFrom = String(fromInput.value || '').trim(); state.page = 1; load({ silent: true }); }); }
+    if (toInput) { toInput.value = dateTo; toInput.addEventListener('change', function () { dateTo = String(toInput.value || '').trim(); state.page = 1; load({ silent: true }); }); }
+    var resetDate = root.querySelector('#inbound-date-reset');
+    if (resetDate) resetDate.addEventListener('click', function () { dateFrom=''; dateTo=''; if(fromInput) fromInput.value=''; if(toInput) toInput.value=''; state.page=1; load({ silent: true }); });
     var refreshButton = root.querySelector('[data-action="refresh"]');
     if (refreshButton) refreshButton.addEventListener('click', function () {
       if (WMS.master && WMS.master.invalidate) WMS.master.invalidate();
