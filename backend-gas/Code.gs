@@ -814,9 +814,9 @@ registerRoute('HR_CABANG_DASHBOARD', {
 });
 
 registerRoute('HR_WATCHLIST_SAVE', {
-  isPublic: false,
+  isPublic: true,
   requireWarehouse: false,
-  requiredRole: 'SUPERVISOR',
+  requiredRole: null,
   successMessage: 'Watchlist cabang baru berhasil disimpan.',
   handler: function (context) {
     return HRService.saveHrWatchlist(context);
@@ -824,9 +824,9 @@ registerRoute('HR_WATCHLIST_SAVE', {
 });
 
 registerRoute('HR_WATCHLIST_TOGGLE', {
-  isPublic: false,
+  isPublic: true,
   requireWarehouse: false,
-  requiredRole: 'SUPERVISOR',
+  requiredRole: null,
   successMessage: 'Status pantauan cabang berhasil diperbarui.',
   handler: function (context) {
     return HRService.toggleHrWatchlist(context);

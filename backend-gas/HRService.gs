@@ -10,10 +10,10 @@
  * - 0%: belum ada transaksi Dispatch untuk SKU tersebut atau belum ada order sama sekali.
  * - Jika outlet mencapai 100%, tampilkan 100% saja, jangan hitung transaksi selanjutnya.
  *
- * Dashboard baca saja tersedia tanpa token untuk akses langsung tim HR.
- * Perubahan watchlist memerlukan sesi SUPERVISOR/HOD. Payload dashboard
- * hanya berisi identitas outlet, target opening, status biner, dan tanggal
- * kirim pertama; rincian barang dan kredensial tidak pernah dikirim.
+ * Dashboard dan perubahan watchlist tersedia tanpa token untuk akses
+ * langsung tim HR. Payload dashboard hanya berisi identitas outlet, target
+ * opening, status biner, dan tanggal kirim pertama; rincian barang dan
+ * kredensial tidak pernah dikirim.
  *
  * Sumber data:
  *   - DB_MASTER / Master_Outlet          : daftar outlet resmi + lead time
@@ -389,6 +389,9 @@ function validateHrOutletName_(namaOutlet) {
   if (!namaOutlet || String(namaOutlet).trim().length === 0) {
     throw createAppError(400, 'Nama outlet wajib diisi.');
   }
+  if (String(namaOutlet).trim().length > (HR_CONFIG.NAMA_MAX_LENGTH || 150)) {
+    throw createAppError(400, 'Nama outlet terlalu panjang.');
+  }
   return String(namaOutlet).trim();
 }
 
@@ -588,13 +591,40 @@ function ensureMasterOutletForHr_(name) {
   } catch (error) { return false; }
 }
 
+/**
+ * Mengambil identitas audit/PIC untuk perubahan watchlist HR.
+ *
+ * Aman tanpa context/session: memakai sesi bila tersedia, lalu parameter
+ * updated_by/dibuatOleh, lalu fallback publik.
+ *
+ * @param {Object|null} ctx Context router (boleh null/undefined).
+ * @return {string} Nama pengguna untuk audit.
+ */
+function hrWatchlistAuditUser_(ctx) {
+  const session = ctx && ctx.session ? ctx.session : null;
+  if (session) {
+    const sessionName = normalizeText_(session.namaLengkap || session.nama || session.username || session.email);
+    if (sessionName) return sessionName;
+  }
+  const paramName = normalizeText_(getOptionalParam_(ctx, 'updated_by') || getOptionalParam_(ctx, 'dibuatOleh'));
+  if (paramName) return paramName;
+  return 'HR Publik';
+}
+
 function saveHrWatchlist(ctx) {
   let lock = null;
   try {
     lock = LockService.getScriptLock(); if (lock) lock.waitLock(15000);
     const name = validateHrOutletName_(getRequiredParam_(ctx, 'namaOutlet'));
     const normalized = normalizeOutletName_(name);
-    const target = parseDateOnly_(getOptionalParam_(ctx, 'targetOpening')) || '';
+    const rawTarget = getOptionalParam_(ctx, 'targetOpening');
+    const hasTargetParam = !!(ctx && ctx.params && Object.prototype.hasOwnProperty.call(ctx.params, 'targetOpening'));
+    let target = '';
+    if (rawTarget !== undefined && rawTarget !== null && normalizeText_(rawTarget) !== '') {
+      const parsedTarget = parseDateOnly_(rawTarget);
+      if (!parsedTarget) throw createAppError(400, 'Format tanggal targetOpening tidak valid.');
+      target = parsedTarget;
+    }
     const status = (normalizeText_(getOptionalParam_(ctx, 'statusMonitoring')) || 'AKTIF').toUpperCase();
     const force = parseHrBoolean_(getOptionalParam_(ctx, 'forceCreate'));
     if (!normalized || ['AKTIF', 'NONAKTIF'].indexOf(status) < 0) throw createAppError(400, 'Data watchlist tidak valid.');
@@ -605,9 +635,10 @@ function saveHrWatchlist(ctx) {
       const candidates = findOutletCandidates_(name, collectOutletUniverse_());
       if (candidates.length) throw createAppError(409, 'Nama outlet sudah terdaftar atau memiliki nama yang mirip.', { code: 'DUPLICATE_MATCH', candidates: candidates });
     }
-    const fields = { Nama_Outlet_Resmi: name, Nama_Normalized: normalized, Target_Opening: target || (existing && existing.record.Target_Opening) || '', Status_Monitoring: status, Updated_At: currentTimestamp_() };
+    const fields = { Nama_Outlet_Resmi: name, Nama_Normalized: normalized, Target_Opening: hasTargetParam ? target : (target || (existing && existing.record.Target_Opening) || ''), Status_Monitoring: status, Updated_At: currentTimestamp_() };
     if (existing) updateRecordFields_(records, existing.rowNumber, fields);
-    else { fields.ID_Watchlist = generateSequenceId_(records, 'ID_Watchlist', HR_CONFIG.ID_PREFIX); fields.Completed_At = ''; fields.Snapshot_Json = ''; fields.Dibuat_Oleh = normalizeText_(getOptionalParam_(ctx, 'updated_by') || getOptionalParam_(ctx, 'dibuatOleh')) || 'HR Public'; appendRecordToRecords_(records, fields); ensureMasterOutletForHr_(name); }
+    else { fields.ID_Watchlist = generateSequenceId_(records, 'ID_Watchlist', HR_CONFIG.ID_PREFIX); fields.Completed_At = ''; fields.Snapshot_Json = ''; fields.Dibuat_Oleh = hrWatchlistAuditUser_(ctx); appendRecordToRecords_(records, fields); ensureMasterOutletForHr_(name); }
+    invalidateSheetRecordsCache_(records);
     return { result: existing ? 'UPDATED' : 'CREATED', item: fields };
   } catch (error) { throw error && error.isAppError ? error : createAppError(500, 'Watchlist HR gagal disimpan.'); }
   finally { try { if (lock && lock.hasLock()) lock.releaseLock(); } catch (ignored) {} }
@@ -628,6 +659,7 @@ function toggleHrWatchlist(ctx) {
     if (['AKTIF', 'NONAKTIF'].indexOf(next) < 0) throw createAppError(400, 'Status monitoring tidak valid.');
     const fields = { Status_Monitoring: next, Updated_At: currentTimestamp_() };
     updateRecordFields_(records, row.rowNumber, fields);
+    invalidateSheetRecordsCache_(records);
     return { item: Object.assign({}, row.record, fields), statusMonitoring: next };
   } catch (error) { throw error && error.isAppError ? error : createAppError(500, 'Watchlist HR gagal diperbarui.'); }
   finally { try { if (lock && lock.hasLock()) lock.releaseLock(); } catch (ignored) {} }

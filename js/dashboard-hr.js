@@ -12,7 +12,8 @@
   function isMonitoringViewerRole(role) { var r = String(role||'').toUpperCase(); if (r==='SPV') r='SUPERVISOR'; return r === 'SUPERVISOR' || r === 'HOD'; }
   function canMutateHr() {
     var session = readSession();
-    return !!(session && session.token && session.user && isMonitoringViewerRole(roleOfSession(session)));
+    if (!session || !session.token || !session.user) return true;
+    return roleOfSession(session) !== 'STAFF';
   }
   function updatedBy() { var session=readSession(),user=session&&session.user;return text(user&&(user.namaLengkap||user.username))||'HR Public'; }
   function request(action, params) { var payload=Object.assign({},params||{});if(action==='HR_WATCHLIST_SAVE'||action==='HR_WATCHLIST_TOGGLE'){var session=readSession();if(session)payload.token=session.token;payload.updated_by=updatedBy();payload.dibuatOleh=updatedBy();}return api.request(action,payload,{skipAuth:true}); }
