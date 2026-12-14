@@ -1365,9 +1365,9 @@
 
   function canAccess(def) {
     if (!def) return false;
-    // FINANCE hanya membuka Pusat Laporan; seluruh modul mutasi gudang
-    // (inbound/outbound/inventory/procurement/opname/users) ditolak.
-    if (isFinanceRole()) return def.id === 'laporan';
+    // FINANCE: boleh Dashboard Gudang (kartu disaring per hak akses) + Pusat Laporan.
+    // Seluruh modul mutasi gudang lain tetap ditolak.
+    if (isFinanceRole()) return def.id === 'laporan' || def.id === 'dashboard';
     if (!def.requiresRole) return true;
     return roleRank(WMS.auth && WMS.auth.getRole()) >= roleRank(def.requiresRole);
   }
@@ -1491,7 +1491,7 @@
       return;
     }
 
-    if (isFinanceRole() && id !== 'laporan') {
+    if (isFinanceRole() && id !== 'laporan' && id !== 'dashboard') {
       ui.toast('Role FINANCE hanya dapat membuka Pusat Laporan dan valuasi HPP.', 'warning', 'Akses ditolak');
       activate('laporan', { silent: true });
       return;
@@ -1603,7 +1603,14 @@
     loadMasterData();
 
     var hash = String(global.location.hash || '').replace('#', '').trim().toLowerCase();
-    var target = state.modules[hash] && canAccess(state.modules[hash]) ? hash : defaultModuleId();
+    var target;
+    // Tanpa hash / #dashboard (load awal, refresh, pindah gudang) -> Dashboard Gudang.
+    if (!hash || hash === 'dashboard') {
+      target = (state.modules.dashboard && canAccess(state.modules.dashboard)) ? 'dashboard' : defaultModuleId();
+    } else {
+      target = state.modules[hash] && canAccess(state.modules[hash]) ? hash : defaultModuleId();
+    }
+    // Guard eksplisit: deep-link #users hanya untuk SUPERVISOR.
     if (hash === 'users' && String(WMS.auth && WMS.auth.getRole() || '').toUpperCase() !== 'SUPERVISOR') target = 'inbound';
 
     if (!state.modules[target]) target = defaultModuleId();
@@ -1620,6 +1627,339 @@
     setPageTitle(null);
     setActiveNav('');
     syncHrNav();
+  }
+
+  /* ------------------------------------------------------------------------
+   * Dashboard Gudang (landing / pintasan) — modul SPA ringan
+   * ---------------------------------------------------------------------- */
+
+  function dashboardEntity() {
+    var code = String(WMS.warehouseCode || state.warehouse || '').toUpperCase();
+    var ent = (WMS.warehouses && WMS.warehouses[code]) || WMS.entity || state.entity || {};
+    var isEpic = code === 'EPIC';
+    return {
+      code: code || 'EPIC',
+      name: ent.name || (isEpic ? 'Gudang CV EPIC' : 'Gudang PT GEA'),
+      company: ent.company || (isEpic ? 'CV EPIC' : 'PT GEA'),
+      logo: ent.logo || (isEpic ? 'assets/img/logo-epic.png' : 'assets/img/logo-gea.png'),
+      title: isEpic ? 'CV. EPIC — Pusat Kendali Gudang' : 'PT. Gudang Edukasi Anak — Pusat Kendali Gudang',
+      hrHref: 'dashboard-hr.html?from=' + encodeURIComponent(code || 'EPIC')
+    };
+  }
+
+  function witaDateChip() {
+    try {
+      var now = new Date();
+      var fmt = new Intl.DateTimeFormat('id-ID', {
+        timeZone: WITA_TIME_ZONE,
+        weekday: 'long', day: '2-digit', month: 'long', year: 'numeric'
+      });
+      return fmt.format(now) + ' WITA';
+    } catch (e) {
+      return todayIsoWita() + ' WITA';
+    }
+  }
+
+  function roleCanAccessAllowedRoles(allowedRolesCsv) {
+    var role = String((WMS.auth && WMS.auth.getRole && WMS.auth.getRole()) || (state.session && state.session.user && state.session.user.role) || '').toUpperCase();
+    role = role === 'SPV' ? 'SUPERVISOR' : role;
+    var allowed = String(allowedRolesCsv || '')
+      .split(',')
+      .map(function (s) { return String(s || '').trim().toUpperCase(); })
+      .filter(Boolean);
+    return allowed.indexOf(role) !== -1;
+  }
+
+  function roleCanAccessDashboardCard(item) {
+    var role = String((WMS.auth && WMS.auth.getRole && WMS.auth.getRole()) || (state.session && state.session.user && state.session.user.role) || '').toUpperCase();
+    role = role === 'SPV' ? 'SUPERVISOR' : role;
+    if (!role) return false;
+    if (item.allowedRoles) return roleCanAccessAllowedRoles(item.allowedRoles);
+    if (item.requiresRole) return roleRank(role) >= roleRank(item.requiresRole);
+    // default: follow module access rules if module-based
+    if (item.module && state.modules[item.module]) return canAccess(state.modules[item.module]);
+    // dashboard/laporan-like fallback
+    if (isFinanceRole(role)) return item.module === 'laporan' || item.module === 'dashboard';
+    return true;
+  }
+
+  function dashboardShortcutItems() {
+    var ent = dashboardEntity();
+    return [
+      { id: 'inbound', module: 'inbound', label: 'Inbound', category: 'Operasional', desc: 'Penerimaan barang, QC, dan putaway ke stok gudang.', allowedRoles: 'STAFF,SUPERVISOR,HOD', icon: 'inbound' },
+      { id: 'outbound', module: 'outbound', label: 'Outbound', category: 'Operasional', desc: 'Picking, dispatch, dan pemantauan pengiriman keluar.', allowedRoles: 'STAFF,SUPERVISOR,HOD', icon: 'outbound' },
+      { id: 'inventory', module: 'inventory', label: 'Inventory & Transfer', category: 'Persediaan', desc: 'Pantau stok aktif/karantina, kartu stok, dan transfer.', allowedRoles: 'STAFF,SUPERVISOR,HOD', icon: 'inventory' },
+      { id: 'procurement', module: 'procurement', label: 'Pengajuan Order', category: 'Operasional', desc: 'Buat dan pantau pengajuan order/kebutuhan barang.', allowedRoles: 'STAFF,SUPERVISOR,HOD', icon: 'procurement' },
+      { id: 'opname', module: 'opname', label: 'Stock Opname', category: 'Persediaan', desc: 'Sesi stock opname, hitung fisik, dan persetujuan hasil.', requiresRole: 'SUPERVISOR', icon: 'opname' },
+      { id: 'laporan', module: 'laporan', label: 'Laporan', category: 'Laporan', desc: 'Pusat laporan PDF/operasional dan rekap per entitas.', allowedRoles: 'STAFF,SUPERVISOR,HOD,FINANCE', icon: 'laporan' },
+      { id: 'monitoring-so', href: 'dashboard-so.html', label: 'Monitoring SO', category: 'Monitoring', desc: 'Pantau progres dan riwayat sesi stock opname.', allowedRoles: 'SUPERVISOR,HOD', icon: 'monitoring-so' },
+      { id: 'monitoring-hr', href: ent.hrHref, label: 'Monitoring HR', category: 'Monitoring', desc: 'Monitoring HR/gudang sesuai konteks entitas aktif.', allowedRoles: 'SUPERVISOR,HOD', icon: 'monitoring-hr', hrNav: true },
+      { id: 'users', module: 'users', label: 'Manajemen Pengguna', category: 'Admin', desc: 'Kelola akun pengguna dan hak akses operasional.', requiresRole: 'SUPERVISOR', icon: 'users' }
+    ];
+  }
+
+  function dashboardIcon(name) {
+    var base = 'class="dash-icon__svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
+    var icons = {
+      inbound: '<svg ' + base + '><path d="M12 3v10"/><path d="m8 9 4 4 4-4"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>',
+      outbound: '<svg ' + base + '><path d="M3 7h11v9H3z"/><path d="M14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></svg>',
+      inventory: '<svg ' + base + '><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/></svg>',
+      procurement: '<svg ' + base + '><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h4"/></svg>',
+      opname: '<svg ' + base + '><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1"/><path d="m9 13 2 2 4-4"/></svg>',
+      laporan: '<svg ' + base + '><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="M9 12h6"/><path d="M9 16h6"/></svg>',
+      'monitoring-so': '<svg ' + base + '><path d="M4 19V5a2 2 0 0 1 2-2h9l4 4v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/><path d="m8 12 2 2 4-4"/></svg>',
+      'monitoring-hr': '<svg ' + base + '><circle cx="9" cy="8" r="3"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M16 11a3 3 0 1 0 0-6"/><path d="M18 14a5 5 0 0 1 3 5v1"/></svg>',
+      users: '<svg ' + base + '><circle cx="9" cy="8" r="3"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M16 11a3 3 0 1 0 0-6"/><path d="M18 14a5 5 0 0 1 3 5v1"/></svg>',
+      dashboard: '<svg ' + base + '><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg>'
+    };
+    return icons[name] || icons.dashboard;
+  }
+
+  function renderDashboard(panel) {
+    if (!panel) return;
+    var ent = dashboardEntity();
+    var role = String((WMS.auth && WMS.auth.getRole && WMS.auth.getRole()) || '').toUpperCase();
+    var finance = isFinanceRole(role);
+    var shortcuts = dashboardShortcutItems().filter(roleCanAccessDashboardCard);
+    var kpis = [
+      { id: 'putaway', label: 'Menunggu Putaway', module: 'inbound', category: 'Inbound', allowedRoles: 'STAFF,SUPERVISOR,HOD', icon: 'inbound', hint: 'Item inbound masih menunggu putaway' },
+      { id: 'picked', label: 'Perlu Dispatch (Picked)', module: 'outbound', category: 'Outbound', allowedRoles: 'STAFF,SUPERVISOR,HOD', icon: 'outbound', hint: 'Order sudah dipick, siap dispatch' },
+      { id: 'lowstock', label: 'Stok Menipis', module: 'inventory', category: 'Inventory', allowedRoles: 'STAFF,SUPERVISOR,HOD', icon: 'inventory', hint: 'SKU dengan stok rendah / habis' },
+      { id: 'soactive', label: 'Sesi SO Aktif', module: 'opname', category: 'Stock Opname', requiresRole: 'SUPERVISOR', icon: 'opname', hint: 'Sesi stock opname yang masih aktif' }
+    ].filter(roleCanAccessDashboardCard);
+
+    panel.innerHTML = '' +
+      '<div class="dashboard-home">' +
+        '<section class="dash-hero card">' +
+          '<div class="dash-hero__brand">' +
+            '<div class="dash-hero__logo-wrap"><img class="dash-hero__logo" src="' + esc(ent.logo) + '" alt="Logo ' + esc(ent.company) + '" onerror="this.style.display=\'none\'"></div>' +
+            '<div class="dash-hero__copy">' +
+              '<p class="eyebrow">Dashboard Gudang</p>' +
+              '<h2 class="dash-hero__title">' + esc(ent.title) + '</h2>' +
+              '<p class="dash-hero__desc">Pusat kendali operasional gudang. Pilih modul di bawah untuk mulai bekerja, atau gunakan menu samping.</p>' +
+            '</div>' +
+          '</div>' +
+          '<div class="dash-hero__meta">' +
+            '<span class="dash-chip"><span class="dash-chip__dot" aria-hidden="true"></span>' + esc(ent.name) + '</span>' +
+            '<span class="dash-chip dash-chip--muted" id="dash-date-chip">' + esc(witaDateChip()) + '</span>' +
+          '</div>' +
+        '</section>' +
+
+        (kpis.length ? (
+        '<section class="dash-section">' +
+          '<div class="dash-section__head">' +
+            '<div><p class="eyebrow">Ringkasan Live</p><h3 class="dash-section__title">Status Operasional</h3></div>' +
+            '<span class="dash-section__note" id="dash-kpi-status">Memuat ringkasan...</span>' +
+          '</div>' +
+          '<div class="dash-kpi-grid" id="dash-kpi-grid">' +
+            kpis.map(function (kpi) {
+              return '' +
+                '<button type="button" class="dash-kpi card" data-dash-goto="' + esc(kpi.module) + '" data-kpi-id="' + esc(kpi.id) + '">' +
+                  '<div class="dash-kpi__top">' +
+                    '<span class="dash-icon dash-icon--soft">' + dashboardIcon(kpi.icon) + '</span>' +
+                    '<span class="dash-kpi__badge">' + esc(kpi.category) + '</span>' +
+                  '</div>' +
+                  '<div class="dash-kpi__value" id="dash-kpi-' + esc(kpi.id) + '">-</div>' +
+                  '<div class="dash-kpi__label">' + esc(kpi.label) + '</div>' +
+                  '<div class="dash-kpi__hint">' + esc(kpi.hint) + '</div>' +
+                '</button>';
+            }).join('') +
+          '</div>' +
+        '</section>') : '') +
+
+        '<section class="dash-section">' +
+          '<div class="dash-section__head">' +
+            '<div><p class="eyebrow">Menu Cepat</p><h3 class="dash-section__title">Jalan Pintas Modul</h3></div>' +
+            '<span class="dash-section__note">' + esc(shortcuts.length) + ' menu tersedia</span>' +
+          '</div>' +
+          '<div class="dash-shortcut-grid" id="dash-shortcut-grid">' +
+            (shortcuts.length ? shortcuts.map(function (item) {
+              var isLink = !!item.href;
+              var tag = isLink ? 'a' : 'button';
+              var attrs = isLink
+                ? ' href="' + esc(item.href) + '"'
+                : ' type="button" data-dash-goto="' + esc(item.module) + '"';
+              return '' +
+                '<' + tag + ' class="dash-shortcut card"' + attrs + '>' +
+                  '<div class="dash-shortcut__top">' +
+                    '<span class="dash-icon dash-icon--soft">' + dashboardIcon(item.icon) + '</span>' +
+                    '<span class="dash-kpi__badge">' + esc(item.category) + '</span>' +
+                  '</div>' +
+                  '<div class="dash-shortcut__body">' +
+                    '<div class="dash-shortcut__title">' + esc(item.label) + '</div>' +
+                    '<div class="dash-shortcut__desc">' + esc(item.desc) + '</div>' +
+                  '</div>' +
+                  '<div class="dash-shortcut__cta"><span>Buka</span><svg class="dash-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></div>' +
+                '</' + tag + '>';
+            }).join('') : '<div class="card"><div class="card__body">Tidak ada menu yang tersedia untuk peran ini.</div></div>') +
+          '</div>' +
+        '</section>' +
+      '</div>';
+
+    // Bind shortcut/KPI clicks (SPA modules)
+    panel.querySelectorAll('[data-dash-goto]').forEach(function (el) {
+      el.addEventListener('click', function () {
+        var target = el.getAttribute('data-dash-goto');
+        if (!target) return;
+        if (!WMS.auth || !WMS.auth.getSession()) { if (WMS.auth && WMS.auth.showLogin) WMS.auth.showLogin(''); return; }
+        activate(target);
+      });
+    });
+  }
+
+  function setDashKpi(id, value) {
+    var el = document.getElementById('dash-kpi-' + id);
+    if (!el) return;
+    el.textContent = (value === null || value === undefined) ? '-' : String(value);
+    el.classList.remove('is-loading');
+  }
+
+  function loadDashboardKpis(panel) {
+    if (!panel) return Promise.resolve();
+    var status = panel.querySelector('#dash-kpi-status');
+    if (status) status.textContent = 'Memuat ringkasan...';
+
+    var role = String((WMS.auth && WMS.auth.getRole && WMS.auth.getRole()) || '').toUpperCase();
+    var finance = isFinanceRole(role);
+    var tasks = [];
+
+    function safeCount(promise, picker) {
+      return Promise.resolve(promise)
+        .then(function (res) { return picker(res); })
+        .catch(function () { return null; });
+    }
+
+    if (!finance && roleCanAccessDashboardCard({ allowedRoles: 'STAFF,SUPERVISOR,HOD', module: 'inbound' })) {
+      tasks.push(safeCount(WMS.api.request('INBOUND_PENDING'), function (res) {
+        var items = (res && (res.items || res.data)) || (Array.isArray(res) ? res : []);
+        return Array.isArray(items) ? items.length : 0;
+      }).then(function (n) { setDashKpi('putaway', n); }));
+    }
+    if (!finance && roleCanAccessDashboardCard({ allowedRoles: 'STAFF,SUPERVISOR,HOD', module: 'outbound' })) {
+      tasks.push(safeCount(WMS.api.request('OUTBOUND_LIST'), function (res) {
+        var items = (res && (res.items || res.data || res.orders)) || (Array.isArray(res) ? res : []);
+        items = Array.isArray(items) ? items : [];
+        var picked = 0;
+        for (var i = 0; i < items.length; i++) {
+          var st = String((items[i] && (items[i].Status_Kirim || items[i].status || items[i].status_kirim)) || '').toUpperCase();
+          if (st === 'PICKED') picked++;
+        }
+        return picked;
+      }).then(function (n) { setDashKpi('picked', n); }));
+    }
+    if (!finance && roleCanAccessDashboardCard({ allowedRoles: 'STAFF,SUPERVISOR,HOD', module: 'inventory' })) {
+      tasks.push(safeCount(WMS.api.request('INVENTORY_LIST'), function (res) {
+        var items = (res && (res.items || res.data)) || (Array.isArray(res) ? res : []);
+        items = Array.isArray(items) ? items : [];
+        var low = 0;
+        for (var i = 0; i < items.length; i++) {
+          var it = items[i] || {};
+          var stok = num(it.Stok_Aktif != null ? it.Stok_Aktif : it.stok_aktif);
+          var minv = num(it.Min_Stok != null ? it.Min_Stok : (it.min_stok != null ? it.min_stok : (CONFIG.LOW_STOCK_THRESHOLD || 10)));
+          if (stok <= 0 || stok <= minv) low++;
+        }
+        return low;
+      }).then(function (n) { setDashKpi('lowstock', n); }));
+    }
+    if (!finance && roleCanAccessDashboardCard({ requiresRole: 'SUPERVISOR', module: 'opname' })) {
+      tasks.push(safeCount(WMS.api.request('OPNAME_PENDING'), function (res) {
+        var items = (res && (res.items || res.data || res.sessions)) || (Array.isArray(res) ? res : []);
+        if (Array.isArray(items)) return items.length;
+        if (res && Array.isArray(res.activeItems)) return res.activeItems.length;
+        if (res && typeof res.activeCount === 'number') return res.activeCount;
+        return 0;
+      }).then(function (n) { setDashKpi('soactive', n); }));
+    }
+
+    if (!tasks.length) {
+      if (status) status.textContent = 'Ringkasan tidak tersedia untuk peran ini.';
+      return Promise.resolve();
+    }
+
+    return Promise.all(tasks).then(function () {
+      if (status) status.textContent = 'Diperbarui ' + formatDateTimeWita(new Date()) + ' WITA';
+    }).catch(function () {
+      if (status) status.textContent = 'Sebagian ringkasan gagal dimuat.';
+    });
+  }
+
+  function mountDashboard(panel) {
+    renderDashboard(panel);
+    // non-blocking KPI load
+    loadDashboardKpis(panel);
+    return Promise.resolve();
+  }
+
+  function refreshDashboard() {
+    var panel = modulePanel('dashboard');
+    if (!panel) return Promise.resolve();
+    // Refresh KPI + tanggal (ringan). Jangan rebuild struktur agresif bila tidak perlu.
+    var chip = panel.querySelector('#dash-date-chip');
+    if (chip) chip.textContent = witaDateChip();
+    // Pastikan visibilitas kartu sesuai sesi saat ini (mis. setelah login/role berubah)
+    renderDashboard(panel);
+    return loadDashboardKpis(panel);
+  }
+
+  // Register dashboard module (landing). Aman: dipanggil saat script load.
+  registerModule({
+    id: 'dashboard',
+    label: 'Dashboard Gudang',
+    title: 'Dashboard Gudang',
+    mount: mountDashboard,
+    refresh: refreshDashboard
+  });
+
+  /* ------------------------------------------------------------------------
+   * Sidebar theme toggle (Terang Bersih / Gelap Elegan)
+   * ---------------------------------------------------------------------- */
+
+  var SIDEBAR_THEME_KEY = 'wms_sidebar_theme';
+
+  function readSidebarTheme() {
+    try {
+      var v = String(global.localStorage.getItem(SIDEBAR_THEME_KEY) || '').toLowerCase();
+      return v === 'dark' ? 'dark' : 'light';
+    } catch (e) {
+      return 'light';
+    }
+  }
+
+  function applySidebarTheme(theme) {
+    var dark = theme === 'dark';
+    if (document.body) document.body.classList.toggle('sidebar-dark', dark);
+    var btn = document.getElementById('sidebar-theme-toggle');
+    var label = document.getElementById('sidebar-theme-toggle-label');
+    if (btn) {
+      btn.setAttribute('aria-pressed', dark ? 'true' : 'false');
+      btn.setAttribute('aria-label', dark ? 'Aktifkan sidebar terang' : 'Aktifkan sidebar gelap');
+      btn.title = dark ? 'Sidebar: Gelap elegan' : 'Sidebar: Terang bersih';
+    }
+    if (label) label.textContent = dark ? 'Sidebar Terang' : 'Sidebar Gelap';
+    var icon = btn ? btn.querySelector('.sidebar-theme-toggle__icon') : null;
+    if (icon) {
+      icon.innerHTML = dark
+        ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M4.22 4.22l1.77 1.77M17.01 17.01l1.77 1.77M2 12h2.5M19.5 12H22M4.22 19.78l1.77-1.77M17.01 6.99l1.77-1.77"/>'
+        : '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/>';
+    }
+    return dark ? 'dark' : 'light';
+  }
+
+  function setSidebarTheme(theme) {
+    var next = theme === 'dark' ? 'dark' : 'light';
+    try { global.localStorage.setItem(SIDEBAR_THEME_KEY, next); } catch (e) {}
+    return applySidebarTheme(next);
+  }
+
+  function initSidebarTheme() {
+    applySidebarTheme(readSidebarTheme());
+    var btn = document.getElementById('sidebar-theme-toggle');
+    if (btn && !btn.__wmsBound) {
+      btn.__wmsBound = true;
+      btn.addEventListener('click', function () {
+        setSidebarTheme(readSidebarTheme() === 'dark' ? 'light' : 'dark');
+      });
+    }
   }
 
   /* ------------------------------------------------------------------------
@@ -1722,6 +2062,7 @@
     state.entity = WMS.entity;
 
     bindShell();
+    initSidebarTheme();
     loadMasterCacheIntoState();
     setPageTitle(null);
     syncHrNav();

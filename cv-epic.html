@@ -55,66 +55,73 @@
       </div>
 
       <nav class="sidebar__nav" aria-label="Modul WMS">
+        <button type="button" class="nav-item" data-module="dashboard" data-allowed-roles="STAFF,SUPERVISOR,HOD,FINANCE">
+          <svg class="nav-item__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/>
+          </svg>
+          <span class="nav-item__text">Dashboard Gudang</span>
+        </button>
+
         <span class="sidebar__section">Operasional</span>
 
         <button type="button" class="nav-item" data-module="inbound" data-allowed-roles="STAFF,SUPERVISOR,HOD">
-          <svg class="nav-item__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg class="nav-item__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 3v10"/><path d="m8 9 4 4 4-4"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>
           </svg>
           <span class="nav-item__text">Inbound</span>
         </button>
 
         <button type="button" class="nav-item" data-module="outbound" data-allowed-roles="STAFF,SUPERVISOR,HOD">
-          <svg class="nav-item__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg class="nav-item__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 7h11v9H3z"/><path d="M14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>
           </svg>
           <span class="nav-item__text">Outbound</span>
         </button>
 
         <button type="button" class="nav-item" data-module="inventory" data-allowed-roles="STAFF,SUPERVISOR,HOD">
-          <svg class="nav-item__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg class="nav-item__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/>
           </svg>
           <span class="nav-item__text">Inventory &amp; Transfer</span>
         </button>
 
         <button type="button" class="nav-item" data-module="procurement" data-allowed-roles="STAFF,SUPERVISOR,HOD">
-          <svg class="nav-item__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg class="nav-item__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h4"/>
           </svg>
           <span class="nav-item__text">Pengajuan Order</span>
         </button>
 
         <button type="button" class="nav-item" data-module="opname" data-requires-role="SUPERVISOR" hidden>
-          <svg class="nav-item__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg class="nav-item__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1"/><path d="m9 13 2 2 4-4"/>
           </svg>
           <span class="nav-item__text">Stock Opname</span>
         </button>
 
         <button type="button" class="nav-item" data-module="laporan" data-allowed-roles="STAFF,SUPERVISOR,HOD,FINANCE">
-          <svg class="nav-item__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg class="nav-item__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="M9 12h6"/><path d="M9 16h6"/>
           </svg>
           <span class="nav-item__text">Laporan</span>
         </button>
 
         <a class="nav-item" href="dashboard-so.html" data-allowed-roles="SUPERVISOR,HOD" hidden>
-          <svg class="nav-item__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg class="nav-item__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M4 19V5a2 2 0 0 1 2-2h9l4 4v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z"/><path d="m8 12 2 2 4-4"/>
           </svg>
           <span class="nav-item__text">Monitoring SO</span>
         </a>
 
         <a class="nav-item" href="dashboard-hr.html?from=EPIC" data-allowed-roles="SUPERVISOR,HOD" data-hr-nav hidden>
-          <svg class="nav-item__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg class="nav-item__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="9" cy="8" r="3"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M16 11a3 3 0 1 0 0-6"/><path d="M18 14a5 5 0 0 1 3 5v1"/>
           </svg>
           <span class="nav-item__text">Monitoring HR</span>
         </a>
 
         <button type="button" class="nav-item" data-module="users" data-tab="users" data-requires-role="SUPERVISOR" hidden>
-          <svg class="nav-item__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M16 11a3 3 0 1 0 0-6"/><path d="M18 14a5 5 0 0 1 3 5v1"/></svg>
+          <svg class="nav-item__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-1a6 6 0 0 1 12 0v1"/><path d="M16 11a3 3 0 1 0 0-6"/><path d="M18 14a5 5 0 0 1 3 5v1"/></svg>
           <span class="nav-item__text">Manajemen Pengguna</span>
         </button>
 
@@ -125,6 +132,12 @@
             <strong id="sidebar-user-name">Belum login</strong>
             <span id="sidebar-user-role">Silakan masuk kembali</span>
           </span>
+        </div>
+        <div class="sidebar__footer sidebar__footer--theme" style="border-top:0;padding-top:8px;">
+          <button type="button" class="btn btn--ghost btn--sm sidebar-theme-toggle" id="sidebar-theme-toggle" aria-pressed="false" aria-label="Aktifkan sidebar gelap">
+            <svg class="sidebar-theme-toggle__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" width="16" height="16"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+            <span id="sidebar-theme-toggle-label">Sidebar Gelap</span>
+          </button>
         </div>
       </nav>
 
@@ -182,6 +195,7 @@
       </header>
 
       <main class="content" id="module-root">
+        <section class="module" data-module-panel="dashboard"></section>
         <section class="module" data-module-panel="inbound" hidden></section>
         <section class="module" data-module-panel="outbound" hidden>
           <template data-outbound-header-actions>

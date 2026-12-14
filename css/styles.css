@@ -2244,3 +2244,144 @@ body.hr-modal-open {
 }
 
 /* End of styles.css */
+
+/* ========================================================================== 
+   Dashboard Gudang (landing) + Sidebar theme toggle (Gaya 1)
+   ========================================================================== */
+.dashboard-home { display: flex; flex-direction: column; gap: 16px; }
+.dash-hero {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 18px;
+  padding: 20px 22px; border: 1px solid var(--border);
+  background: linear-gradient(135deg, var(--primary-light), var(--surface) 58%);
+}
+.dash-hero__brand { display: flex; align-items: flex-start; gap: 16px; min-width: 0; }
+.dash-hero__logo-wrap {
+  width: 58px; height: 58px; border-radius: 16px; display: grid; place-items: center;
+  background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-xs); flex: 0 0 auto;
+}
+.dash-hero__logo { width: 40px; height: 40px; object-fit: contain; display: block; }
+.dash-hero__copy { min-width: 0; }
+.dash-hero__title { margin: 2px 0 6px; font-size: 22px; line-height: 1.25; color: var(--text); letter-spacing: -0.01em; }
+.dash-hero__desc { margin: 0; color: var(--text-muted); font-size: 13px; max-width: 760px; }
+.dash-hero__meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.dash-chip {
+  display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--border); color: var(--text-soft); font-size: 12px; font-weight: 600;
+}
+.dash-chip__dot { width: 8px; height: 8px; border-radius: 999px; background: var(--primary-color); box-shadow: 0 0 0 4px var(--primary-light); }
+.dash-chip--muted { color: var(--text-muted); background: var(--surface-muted); }
+
+.dash-section { display: flex; flex-direction: column; gap: 12px; }
+.dash-section__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.dash-section__title { margin: 2px 0 0; font-size: 16px; color: var(--text); }
+.dash-section__note { font-size: 12px; color: var(--text-muted); padding-top: 4px; }
+
+.dash-kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.dash-kpi {
+  text-align: left; padding: 16px; border: 1px solid var(--border); background: var(--surface);
+  cursor: pointer; transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease;
+}
+.dash-kpi:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); border-color: #cbd5e1; }
+.dash-kpi:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+.dash-kpi__top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.dash-kpi__badge {
+  display: inline-flex; align-items: center; padding: 4px 9px; border-radius: 999px;
+  font-size: 10px; font-weight: 700; letter-spacing: .02em; color: var(--text-muted);
+  background: var(--surface-muted); border: 1px solid var(--border);
+}
+.dash-kpi__value { font-size: 30px; line-height: 1; font-weight: 700; color: var(--text); margin-bottom: 8px; min-height: 30px; }
+.dash-kpi__label { font-size: 13px; font-weight: 700; color: var(--text); margin-bottom: 4px; }
+.dash-kpi__hint { font-size: 12px; color: var(--text-muted); line-height: 1.45; }
+
+.dash-shortcut-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.dash-shortcut {
+  display: flex; flex-direction: column; text-align: left; padding: 16px; border: 1px solid var(--border);
+  background: var(--surface); color: inherit; text-decoration: none; cursor: pointer;
+  transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease, background .16s ease;
+  min-height: 168px;
+}
+.dash-shortcut:hover {
+  transform: translateY(-2px); box-shadow: var(--shadow-md); border-color: #cbd5e1;
+  text-decoration: none; background: linear-gradient(180deg, var(--surface), var(--primary-light));
+}
+.dash-shortcut:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+.dash-shortcut__top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 16px; }
+.dash-shortcut__body { flex: 1; }
+.dash-shortcut__title { font-size: 15px; font-weight: 700; color: var(--text); margin-bottom: 6px; }
+.dash-shortcut__desc { font-size: 12px; color: var(--text-muted); line-height: 1.55; }
+.dash-shortcut__cta { margin-top: 16px; display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; color: var(--primary-color); }
+.dash-arrow { width: 16px; height: 16px; }
+
+.dash-icon {
+  width: 42px; height: 42px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid transparent; flex: 0 0 auto;
+}
+.dash-icon--soft { background: var(--primary-light); color: var(--primary-color); border-color: color-mix(in srgb, var(--primary-color) 12%, transparent); }
+.dash-icon__svg { width: 20px; height: 20px; display: block; }
+
+/* Sidebar theme toggle (Gaya 1) */
+.sidebar-theme-toggle {
+  width: 100%; justify-content: flex-start; gap: 8px;
+  border-radius: 10px; padding: 8px 10px;
+  color: inherit; border: 1px solid rgba(148,163,184,.25); background: transparent;
+}
+.sidebar-theme-toggle:hover { background: var(--sidebar-active-bg, rgba(100,116,139,.12)); }
+.sidebar-theme-toggle__icon { width: 16px; height: 16px; flex: 0 0 auto; }
+.sidebar__footer--theme { padding-left: 10px; padding-right: 10px; }
+
+/* Sidebar Dark Elegan (toggle class on body) */
+body.sidebar-dark {
+  --sidebar-bg-gradient: linear-gradient(180deg, #0f172a 0%, #111c30 100%) !important;
+  --sidebar-border-color: #1e293b !important;
+  --sidebar-brand-color: #f8fafc !important;
+  --sidebar-menu-color: #94a3b8 !important;
+  --sidebar-section-color: #64748b !important;
+  --sidebar-footer-color: #94a3b8 !important;
+  --sidebar-active-bg: rgba(255,255,255,0.06) !important;
+  --sidebar-active-color: #f8fafc !important;
+}
+body.sidebar-dark .sidebar {
+  background: #0f172a !important;
+  background-image: linear-gradient(180deg, #0f172a 0%, #111c30 100%) !important;
+  color: #94a3b8 !important;
+  border-right-color: #1e293b !important;
+}
+body.sidebar-dark .sidebar__brand strong,
+body.sidebar-dark .sidebar__brand .brand-text strong,
+body.sidebar-dark #sidebar-user-name { color: #f8fafc !important; }
+body.sidebar-dark .sidebar__brand small,
+body.sidebar-dark #sidebar-user-role,
+body.sidebar-dark .sidebar__section,
+body.sidebar-dark .sidebar__footer { color: #94a3b8 !important; }
+body.sidebar-dark .nav-item { color: #94a3b8 !important; }
+body.sidebar-dark .nav-item:hover { background: rgba(255,255,255,0.05) !important; color: #f8fafc !important; }
+body.sidebar-dark .nav-item.is-active {
+  background: rgba(255,255,255,0.08) !important;
+  color: #f8fafc !important;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.04);
+}
+body.sidebar-dark .nav-item.is-active::before { background: var(--primary-color) !important; opacity: 1; }
+body.sidebar-dark .nav-item.is-active .nav-item__icon { color: var(--primary-color) !important; }
+body.sidebar-dark .sidebar-theme-toggle {
+  color: #cbd5e1 !important; border-color: #334155 !important; background: rgba(255,255,255,0.02) !important;
+}
+body.sidebar-dark .sidebar-theme-toggle:hover { background: rgba(255,255,255,0.06) !important; color: #f8fafc !important; }
+
+/* Make nav items feel like soft pills (Gaya 1) */
+.nav-item { border-radius: 10px !important; margin: 1px 0; }
+.nav-item.is-active { border-radius: 10px !important; }
+
+@media (max-width: 1200px) {
+  .dash-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 1024px) {
+  .dash-shortcut-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dash-hero { flex-direction: column; align-items: stretch; }
+  .dash-hero__meta { justify-content: flex-start; }
+}
+@media (max-width: 640px) {
+  .dash-kpi-grid, .dash-shortcut-grid { grid-template-columns: 1fr; }
+  .dash-hero { padding: 16px; }
+  .dash-hero__brand { flex-direction: column; }
+  .dash-hero__title { font-size: 19px; }
+}
