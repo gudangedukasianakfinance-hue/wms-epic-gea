@@ -2604,12 +2604,18 @@
       }
     }
 
+    // Input teks (mis. filter SKU) di-debounce agar tabel tidak dirender ulang
+    // pada setiap ketikan; perubahan tanggal/select tetap langsung.
+    var debouncedResetReportPage = (WMS.ui && typeof WMS.ui.debounce === 'function')
+      ? WMS.ui.debounce(resetReportPage, 250)
+      : resetReportPage;
+
     ['laporan-dari', 'laporan-sampai', 'laporan-filter-sku', 'laporan-produk', 'laporan-periode', 'laporan-periode-select'].forEach(function (id) {
       var el = byId(id);
       if (!el || el.__reportPageBound) return;
       el.__reportPageBound = true;
       el.addEventListener('change', resetReportPage);
-      el.addEventListener('input', resetReportPage);
+      el.addEventListener('input', debouncedResetReportPage);
     });
   }
 

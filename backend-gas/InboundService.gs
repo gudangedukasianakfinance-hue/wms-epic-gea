@@ -236,6 +236,7 @@ function ensureInboundLogLayout_(spreadsheet) {
 
   if (lastRow < 1 || lastColumn < 1) {
     sheet.getRange(1, 1, 1, INBOUND_LOG_HEADERS.length).setValues([INBOUND_LOG_HEADERS]);
+    invalidateSheetRecordsCache_(sheet);
     return sheet;
   }
 
@@ -268,7 +269,9 @@ function ensureInboundLogLayout_(spreadsheet) {
       }
 
       if (inserted) {
+        invalidateSheetRecordsCache_(sheet);
         sheet.getRange(1, INBOUND_LOKASI_COLUMN).setValue('Lokasi_Rak');
+        invalidateSheetRecordsCache_(sheet);
       }
       // Jika penyisipan gagal, header L lama tidak ditimpa. Pembacaan tetap
       // berbasis nama header sehingga data tidak salah dipetakan.
@@ -291,6 +294,7 @@ function ensureInboundLogLayout_(spreadsheet) {
 
     if (!existsElsewhere) {
       sheet.getRange(1, index + 1).setValue(header);
+      invalidateSheetRecordsCache_(sheet);
     }
   });
 
@@ -1435,6 +1439,7 @@ function syncCompletedPutawayFromSheet(dbId, userEmail, options) {
       kartuSheet
         .getRange(kartuLastRow + 1, 1, newKartuRows.length, kartuRecords.headers.length)
         .setValues(newKartuRows);
+      invalidateSheetRecordsCache_(kartuRecords);
     }
     writeInboundRowsByNumber_(stokRecords, changedStockRows, changedStockValues);
     writeInboundRowsByNumber_(inboundRecords, changedInboundRows, changedInboundValues);
@@ -1588,6 +1593,8 @@ function writeInboundRowsByNumber_(records, rows, values) {
       .setValues(block.map(function (entry) { return entry.values; }));
     start = end;
   }
+
+  invalidateSheetRecordsCache_(records);
 }
 
 const InboundService = {

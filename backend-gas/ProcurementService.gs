@@ -96,6 +96,7 @@ function ensureProcurementSheet(spreadsheet) {
   } else {
     migrateProcurementSheet_(sheet);
   }
+  invalidateSheetRecordsCache_(sheet);
 
   if (!sheet.getFrozenRows || sheet.getFrozenRows() < 1) {
     sheet.setFrozenRows(1);
@@ -131,6 +132,7 @@ function migrateProcurementSheet_(sheet) {
     sheet
       .getRange(1, Math.max(headers.length, 1) + 1, 1, missing.length)
       .setValues([missing]);
+    invalidateSheetRecordsCache_(sheet);
   }
 }
 
@@ -160,6 +162,7 @@ function ensureProcurementJenisColumn_(sheet, headers) {
 
   sheet.getRange(1, column).setValue('Jenis_Pengajuan');
   blankFillProcurementColumn_(sheet, column, PROCUREMENT_DEFAULT_JENIS);
+  invalidateSheetRecordsCache_(sheet);
 }
 
 /**
@@ -416,6 +419,7 @@ function createProcurement(ctx) {
     records.sheet
       .getRange(records.sheet.getLastRow() + 1, 1, values.length, records.headers.length)
       .setValues(values);
+    invalidateSheetRecordsCache_(records);
 
     const totalQty = items.reduce(function (sum, item) {
       return sum + item.qty;
@@ -720,6 +724,8 @@ function writeProcurementRowsByNumber_(records, rows, values) {
       .setValues(block.map(function (entry) { return entry.values; }));
     start = end;
   }
+
+  invalidateSheetRecordsCache_(records);
 }
 
 /**
@@ -841,6 +847,7 @@ function createInboundPlanFromProcurement_(spreadsheet, procurementRows, pic) {
     inbound.sheet
       .getRange(inbound.sheet.getLastRow() + 1, 1, toAppend.length, inbound.headers.length)
       .setValues(toAppend);
+    invalidateSheetRecordsCache_(inbound);
   }
 
   Logger.log(

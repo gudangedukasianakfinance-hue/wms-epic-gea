@@ -295,6 +295,8 @@ function ensureArchiveRegistry_(masterSpreadsheet) {
     try { sheet.setFrozenRows(1); } catch (error) {}
   }
 
+  invalidateSheetRecordsCache_(sheet);
+
   return readArchiveRegistryRecords_(sheet, headers);
 }
 

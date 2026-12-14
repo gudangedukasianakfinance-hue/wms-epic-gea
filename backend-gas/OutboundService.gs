@@ -271,6 +271,7 @@ function ensureMasterOutletSheet() {
   if (isBlank) {
     sheet.getRange(1, 1, 1, headerWidth).setValues([OUTLET_CONFIG.COLUMNS.slice()]);
     sheet.setFrozenRows(1);
+    invalidateSheetRecordsCache_(sheet);
   }
 
   const records = readSheetRecords_(spreadsheet, sheetName);
@@ -380,6 +381,7 @@ function syncMasterOutletsFromLogs() {
       records.sheet
         .getRange(startRow, 1, newRows.length, OUTLET_CONFIG.COLUMNS.length)
         .setValues(newRows);
+      invalidateSheetRecordsCache_(records);
     }
 
     return {
@@ -443,6 +445,7 @@ function ensureOutboundDispatchColumn_(records) {
   records.headers.push('Tanggal_Dispatch');
   records.headerIndex.Tanggal_Dispatch = column - 1;
   records.rows.forEach(function (row) { row.record.Tanggal_Dispatch = ''; });
+  invalidateSheetRecordsCache_(records);
 }
 
 /**
@@ -937,6 +940,7 @@ function createPicking(ctx) {
       if (!dedResult.deducted) {
         // Jika gagal dipotong (idempotens atau error), hapus order PICKED yang baru dibuat
         try { outboundRecords.sheet.deleteRow(newRowNumber); } catch (ignored) {}
+        invalidateSheetRecordsCache_(outboundRecords);
         throw createAppError(
           400,
           dedResult.message || 'Gagal memotong stok saat membuat picking.'
@@ -946,6 +950,7 @@ function createPicking(ctx) {
     } catch (error) {
       // Jangan tinggalkan order PICKED tanpa pemotongan stok jika penulisan gagal.
       try { outboundRecords.sheet.deleteRow(newRowNumber); } catch (ignored) {}
+      invalidateSheetRecordsCache_(outboundRecords);
       throw error;
     }
 
@@ -1294,6 +1299,7 @@ function applyOutboundStockMovements_(spreadsheet, operations, options) {
     kartuRecords.sheet
       .getRange(kartuRecords.sheet.getLastRow() + 1, 1, mutationRows.length, kartuRecords.headers.length)
       .setValues(mutationRows);
+    invalidateSheetRecordsCache_(kartuRecords);
   }
 
   hppOperations.forEach(function (op) {
@@ -1451,6 +1457,7 @@ function applyOutboundPickStockDeduction_(spreadsheet, record, qty, options) {
   kartuSheet
     .getRange(kartuSheet.getLastRow() + 1, 1, 1, headers.length)
     .setValues([rowValues]);
+  invalidateSheetRecordsCache_(kartuRecordsBaru);
 
   // === 5. CATAT DI LEDGER UNTUK IDEMPOTENSI LANJUTAN ===
   markOutboundLedgerDeduction_(
@@ -2146,6 +2153,8 @@ function writeRecordRowsByNumber_(records, rows, values) {
       .setValues(block.map(function (entry) { return entry.values; }));
     start = end;
   }
+
+  invalidateSheetRecordsCache_(records);
 }
 
 /* --------------------------------------------------------------------------
@@ -2534,6 +2543,7 @@ function syncStagingForWarehouseLocked_(warehouse, pic) {
     outbound.sheet
       .getRange(outbound.sheet.getLastRow() + 1, 1, inserts.length, outbound.headers.length)
       .setValues(inserts);
+    invalidateSheetRecordsCache_(outbound);
   }
 
   const deletedCount = deleteSheetRows_(outbound, deleteRowNumbers);

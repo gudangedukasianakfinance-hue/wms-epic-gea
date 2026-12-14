@@ -317,6 +317,7 @@ function ensureHrWatchlistSheet() {
       let column = Math.max(sheet.getLastColumn(), currentHeaders.length);
       required.forEach(function (name) { if (existing.indexOf(name) === -1) { column += 1; sheet.getRange(1, column).setValue(name); } });
     }
+    invalidateSheetRecordsCache_(sheet);
     sheet.setFrozenRows(1);
     return hrSafeReadSheetRecords_(spreadsheet, sheetName);
   } catch (error) {
@@ -480,7 +481,52 @@ function buildHrOutletStatus_(item, evalResult) {
   return { statusCode: complete ? 'SUDAH_DIKIRIM' : 'MENUNGGU_KIRIM', statusLabel: complete ? '100% — Sudah Dikirim' : '0% — Menunggu Kirim', statusDetail: complete ? ('Tanggal kirim pertama: ' + (evalResult.firstDispatchDate || '—')) : 'Menunggu kirim', isCompleted: complete, progress: complete ? 100 : 0, tanggal_kirim: complete ? (evalResult.firstDispatchDate || '') : '', outletName: item && item.Nama_Outlet_Resmi };
 }
 
-function collectOutletUniverse_() {
+/**
+ * Membaca Outbound_Log tepat satu kali per gudang operasional.
+ *
+ * Dashboard HR sebelumnya memanggil evaluateHrOutletCompletion_() per outlet,
+ * dan setiap panggilan tanpa data akan memindai Outbound_Log seluruh gudang
+ * (N+1). Helper ini mengumpulkan data sekali agar hasilnya dapat dipakai ulang
+ * untuk seluruh outlet pada satu request.
+ *
+ * @return {Object<string, Array<Object>>} Peta kode gudang -> rows Outbound_Log.
+ */
+function readHrOutboundRowsByWarehouse_() {
+  const byWarehouse = {};
+
+  (OPERATIONAL_WAREHOUSE_CODES || []).forEach(function (code) {
+    try {
+      const spreadsheet = getWarehouseSpreadsheet_(code);
+      const records = spreadsheet ? hrSafeReadSheetRecords_(spreadsheet, CONFIG.TABS.OUTBOUND_LOG) : null;
+      byWarehouse[code] = (records && Array.isArray(records.rows)) ? records.rows : [];
+    } catch (ignored) {
+      byWarehouse[code] = [];
+    }
+  });
+
+  return byWarehouse;
+}
+
+/**
+ * Meratakan peta rows per gudang menjadi satu daftar record Outbound_Log.
+ *
+ * @param {Object<string, Array<Object>>} byWarehouse Peta hasil readHrOutboundRowsByWarehouse_.
+ * @return {Array<Object>} Daftar record (bukan wrapper row).
+ */
+function flattenHrOutboundRows_(byWarehouse) {
+  const rows = [];
+
+  Object.keys(byWarehouse || {}).forEach(function (code) {
+    (byWarehouse[code] || []).forEach(function (row) {
+      if (row && row.record) rows.push(row.record);
+      else if (row) rows.push(row);
+    });
+  });
+
+  return rows;
+}
+
+function collectOutletUniverse_(outboundRowsByWarehouse) {
   try {
     const result = [];
     const byName = {};
@@ -507,7 +553,16 @@ function collectOutletUniverse_() {
       const watch = hrSafeReadSheetRecords_(master, CONFIG.TABS.HR_WATCHLIST_CABANG);
       watch.rows.forEach(function (row) { const item = toHrWatchlistItem_(row.record); add(item.Nama_Outlet_Resmi, { ID_Watchlist: item.ID_Watchlist, Status_Monitoring: item.Status_Monitoring, Target_Opening: item.Target_Opening, Sumber: ['WATCHLIST'] }); });
     }
+    const outboundByWarehouse = outboundRowsByWarehouse || readHrOutboundRowsByWarehouse_();
     (OPERATIONAL_WAREHOUSE_CODES || []).forEach(function (code) {
+      const rows = outboundByWarehouse && outboundByWarehouse[code];
+      if (Array.isArray(rows)) {
+        rows.forEach(function (row) {
+          const record = row && row.record ? row.record : row;
+          if (record) add(record.Tujuan_Customer, { Sumber: ['OUTBOUND'] });
+        });
+        return;
+      }
       try { const ss = getWarehouseSpreadsheet_(code); const data = ss && hrSafeReadSheetRecords_(ss, CONFIG.TABS.OUTBOUND_LOG); (data && data.rows || []).forEach(function (row) { add(row.record.Tujuan_Customer, { Sumber: ['OUTBOUND'] }); }); } catch (ignored) {}
     });
     return result;
@@ -528,6 +583,7 @@ function ensureMasterOutletForHr_(name) {
       return '';
     });
     records.sheet.appendRow(row);
+    invalidateSheetRecordsCache_(records);
     return true;
   } catch (error) { return false; }
 }
@@ -598,6 +654,10 @@ function getHrCabangDashboard(ctx) {
     lock = LockService.getScriptLock();
     if (lock) lock.waitLock(15000);
     const records = ensureHrWatchlistSheet();
+    // Baca Outbound_Log sekali per gudang, lalu pakai ulang untuk semua outlet.
+    // Sebelumnya setiap outlet memicu pembacaan penuh Outbound_Log sendiri.
+    const outboundByWarehouse = readHrOutboundRowsByWarehouse_();
+    const outboundRows = flattenHrOutboundRows_(outboundByWarehouse);
     const branches = [];
     const seen = {};
     (records && Array.isArray(records.rows) ? records.rows : []).forEach(function (row) {
@@ -606,13 +666,13 @@ function getHrCabangDashboard(ctx) {
         const normalized = item.Nama_Normalized || normalizeOutletName_(item.Nama_Outlet_Resmi);
         if (!item.Nama_Outlet_Resmi || !normalized || seen[normalized] || item.Status_Monitoring === 'NONAKTIF') return;
         seen[normalized] = true;
-        const status = buildHrOutletStatus_(item, evaluateHrOutletCompletion_(item));
+        const status = buildHrOutletStatus_(item, evaluateHrOutletCompletion_(item, outboundRows));
         branches.push({ ID_Watchlist: item.ID_Watchlist, Nama_Outlet_Resmi: item.Nama_Outlet_Resmi, Target_Opening: item.Target_Opening || '', statusCode: status.statusCode, statusLabel: status.statusLabel, statusDetail: status.statusDetail, isCompleted: status.isCompleted, progress: status.progress, tanggal_kirim: status.tanggal_kirim });
       } catch (ignored) {}
     });
     branches.sort(function (a, b) { return (a.Nama_Outlet_Resmi || '').localeCompare(b.Nama_Outlet_Resmi || ''); });
     const done = branches.filter(function (branch) { return branch.isCompleted; }).length;
-    return { generatedAt: currentTimestamp_(), kpi: { branches: branches.length, cabangDipantau: branches.length, cabangSelesai: done, menunggu: branches.length - done }, branches: branches, outletUniverse: collectOutletUniverse_() };
+    return { generatedAt: currentTimestamp_(), kpi: { branches: branches.length, cabangDipantau: branches.length, cabangSelesai: done, menunggu: branches.length - done }, branches: branches, outletUniverse: collectOutletUniverse_(outboundByWarehouse) };
   } catch (error) {
     return { generatedAt: '', kpi: { branches: 0, cabangDipantau: 0, cabangSelesai: 0, menunggu: 0 }, branches: [], outletUniverse: [] };
   } finally {

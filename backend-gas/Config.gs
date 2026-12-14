@@ -157,9 +157,26 @@ const OUTBOUND_STATUS_GROUPS = {
  */
 const REQUEST_CACHE_ = {
   spreadsheets: {},
+  sheetRecords: {},
   masterItemNames: null,
+  masterBarangMap: null,
   hrOutletUniverse: null
 };
+
+/**
+ * Cache identitas spreadsheet untuk kunci cache konten tab.
+ * Google Apps Script asli menyediakan Spreadsheet.getId(); harness unit test
+ * memakai properti `id`. Bila keduanya tidak ada, identitas objek dipakai agar
+ * dua spreadsheet dengan nama tab sama tidak saling menimpa cache.
+ */
+const SPREADSHEET_CACHE_IDS_ = typeof WeakMap === 'function' ? new WeakMap() : null;
+let SPREADSHEET_CACHE_SEQ_ = 0;
+
+/**
+ * Cache pemetaan objek records -> kunci cache. Dipakai agar invalidasi bisa
+ * dilakukan hanya dengan memegang objek records (tanpa membaca ulang sheet).
+ */
+const SHEET_RECORDS_CACHE_KEYS_ = typeof WeakMap === 'function' ? new WeakMap() : null;
 
 /**
  * Mengosongkan cache request. Dipakai router di awal request dan unit test
@@ -167,8 +184,100 @@ const REQUEST_CACHE_ = {
  */
 function resetRequestCaches_() {
   REQUEST_CACHE_.spreadsheets = {};
+  REQUEST_CACHE_.sheetRecords = {};
   REQUEST_CACHE_.masterItemNames = null;
+  REQUEST_CACHE_.masterBarangMap = null;
   REQUEST_CACHE_.hrOutletUniverse = null;
+}
+
+/**
+ * Identitas spreadsheet yang stabil dalam satu eksekusi.
+ *
+ * @param {Spreadsheet} spreadsheet Spreadsheet sumber.
+ * @return {string} ID atau identitas objek.
+ */
+function spreadsheetCacheId_(spreadsheet) {
+  if (!spreadsheet) return 'no-spreadsheet';
+
+  try {
+    if (typeof spreadsheet.getId === 'function') {
+      const id = spreadsheet.getId();
+      if (id) return String(id);
+    }
+  } catch (error) {
+    // Lanjut ke fallback.
+  }
+
+  if (spreadsheet.id) return String(spreadsheet.id);
+
+  if (SPREADSHEET_CACHE_IDS_ && typeof spreadsheet === 'object') {
+    let id = SPREADSHEET_CACHE_IDS_.get(spreadsheet);
+    if (!id) {
+      SPREADSHEET_CACHE_SEQ_++;
+      id = 'spreadsheet-' + SPREADSHEET_CACHE_SEQ_;
+      SPREADSHEET_CACHE_IDS_.set(spreadsheet, id);
+    }
+    return id;
+  }
+
+  return 'unknown-spreadsheet';
+}
+
+/**
+ * Kunci cache konten tab: spreadsheetId + '|' + sheetName.
+ *
+ * @param {Spreadsheet} spreadsheet Spreadsheet sumber.
+ * @param {string} sheetName Nama tab.
+ * @return {string} Kunci cache.
+ */
+function sheetRecordsCacheKey_(spreadsheet, sheetName) {
+  return spreadsheetCacheId_(spreadsheet) + '|' + String(sheetName || '');
+}
+
+/**
+ * Menghapus cache konten satu tab agar pembacaan berikutnya selalu segar.
+ * Menerima objek records hasil readSheetRecords_ maupun objek Sheet langsung.
+ *
+ * @param {Object|Sheet} source Records atau Sheet yang baru ditulis.
+ */
+function invalidateSheetRecordsCache_(source) {
+  const cache = REQUEST_CACHE_.sheetRecords;
+
+  if (!cache) return;
+
+  if (!source) {
+    REQUEST_CACHE_.sheetRecords = {};
+    REQUEST_CACHE_.masterBarangMap = null;
+    return;
+  }
+
+  const isRecords = source.rows !== undefined && source.sheet !== undefined;
+  const records = isRecords ? source : null;
+  const sheet = records ? records.sheet : (typeof source.getRange === 'function' ? source : null);
+  let sheetName = records ? records.sheetName : '';
+
+  if (!sheetName && sheet && typeof sheet.getName === 'function') {
+    try { sheetName = sheet.getName(); } catch (error) { sheetName = ''; }
+  }
+
+  if (records && SHEET_RECORDS_CACHE_KEYS_ && SHEET_RECORDS_CACHE_KEYS_.has(records)) {
+    const key = SHEET_RECORDS_CACHE_KEYS_.get(records);
+    if (key && Object.prototype.hasOwnProperty.call(cache, key)) delete cache[key];
+  }
+
+  Object.keys(cache).forEach(function (key) {
+    const entry = cache[key];
+    if (!entry) return;
+    if (entry === records || (sheet && entry.sheet === sheet)) {
+      delete cache[key];
+    }
+  });
+
+  // Peta master barang diturunkan dari tab Master_Barang. Bila tab tersebut
+  // berubah, peta harus dibangun ulang pada pembacaan berikutnya.
+  if (sheetName && typeof CONFIG !== 'undefined' && CONFIG.TABS && sheetName === CONFIG.TABS.MASTER_BARANG) {
+    REQUEST_CACHE_.masterBarangMap = null;
+  }
 }
 
 /**
@@ -266,6 +375,13 @@ function readSheetRecords_(spreadsheet, sheetName) {
     return { sheet: null, sheetName: sheetName, headers: [], headerIndex: {}, rows: [] };
   }
 
+  const cache = REQUEST_CACHE_.sheetRecords;
+  const cacheKey = sheetRecordsCacheKey_(spreadsheet, sheetName);
+
+  if (cache && Object.prototype.hasOwnProperty.call(cache, cacheKey)) {
+    return cache[cacheKey];
+  }
+
   const lastRow = sheet.getLastRow();
   const lastColumn = sheet.getLastColumn();
 
@@ -304,13 +420,22 @@ function readSheetRecords_(spreadsheet, sheetName) {
     rows.push({ rowNumber: i + 1, record: record });
   }
 
-  return {
+  const result = {
     sheet: sheet,
     sheetName: sheetName,
     headers: headers,
     headerIndex: headerIndex,
     rows: rows
   };
+
+  // Tab tanpa header tidak di-cache: bisa saja header ditulis pada request yang
+  // sama (mis. self-heal Rekap_SO_Master), sehingga hasil kosong akan stale.
+  if (cache && headers.length > 0) {
+    cache[cacheKey] = result;
+    if (SHEET_RECORDS_CACHE_KEYS_) SHEET_RECORDS_CACHE_KEYS_.set(result, cacheKey);
+  }
+
+  return result;
 }
 
 /**
@@ -354,6 +479,7 @@ function appendRecordToRecords_(records, record) {
   });
 
   records.sheet.appendRow(row);
+  invalidateSheetRecordsCache_(records);
   return row;
 }
 
@@ -365,15 +491,21 @@ function appendRecordToRecords_(records, record) {
  * @param {Object} fields Objek { Nama_Header: nilai }.
  */
 function updateRecordFields_(records, rowNumber, fields) {
-  Object.keys(fields).forEach(function (header) {
+  const headers = Object.keys(fields);
+
+  headers.forEach(function (header) {
     const columnIndex = records.headerIndex[header];
 
     if (columnIndex === undefined || columnIndex === null) {
       throw createAppError(500, 'Kolom ' + header + ' tidak ditemukan pada tab ' + records.sheetName + '.');
     }
-
-    records.sheet.getRange(rowNumber, columnIndex + 1).setValue(fields[header]);
   });
+
+  headers.forEach(function (header) {
+    records.sheet.getRange(rowNumber, records.headerIndex[header] + 1).setValue(fields[header]);
+  });
+
+  invalidateSheetRecordsCache_(records);
 }
 
 /**
@@ -425,15 +557,20 @@ function batchUpdateRecordFields_(records, updatesByRow) {
 
   records.sheet.getRange(firstRow, 1, block.length, width).setValues(block);
 
+  const rowsByNumber = {};
+  (records.rows || []).forEach(function (row) {
+    rowsByNumber[Number(row.rowNumber)] = row;
+  });
+
   rowNumbers.forEach(function (rowNumber) {
-    const entry = (records.rows || []).find(function (row) {
-      return Number(row.rowNumber) === rowNumber;
-    });
+    const entry = rowsByNumber[rowNumber];
     if (!entry) return;
     Object.keys(updatesByRow[rowNumber] || {}).forEach(function (header) {
       entry.record[header] = updatesByRow[rowNumber][header];
     });
   });
+
+  invalidateSheetRecordsCache_(records);
 
   return rowNumbers.length;
 }
@@ -465,6 +602,8 @@ function appendRecordsBatch_(records, rowRecords) {
     });
     (records.rows || []).push({ rowNumber: startRow + index, record: record });
   });
+
+  invalidateSheetRecordsCache_(records);
 
   return values;
 }
@@ -530,6 +669,8 @@ function deleteSheetRows_(records, rowNumbers) {
       }
     }
   }
+
+  invalidateSheetRecordsCache_(records);
 
   return unique.length;
 }

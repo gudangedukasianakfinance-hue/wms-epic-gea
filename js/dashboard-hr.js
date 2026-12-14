@@ -124,9 +124,20 @@
   function checkNewName() { var input=el('hr-new-name'),result=el('hr-match-result'),submit=el('hr-new-submit');if(!input||!result||!submit)return;var value=text(input.value);if(!value){result.hidden=true;result.textContent='';return;}var key=normalizeName(value),match=state.universe.find(function(item){return (text(item.Nama_Normalized)||normalizeName(item.Nama_Outlet||item.Nama_Outlet_Resmi))===key;});if(match){result.hidden=false;result.className='hr-match hr-match--warning';result.innerHTML='<p class="hr-match__title">Nama ini sudah tercatat: <strong>'+escapeHtml(match.Nama_Outlet||match.Nama_Outlet_Resmi)+'</strong>. Gunakan pilihan pada daftar outlet.</p>';submit.disabled=true;}else{result.hidden=false;result.className='hr-match';result.textContent='Nama akan diperiksa terhadap kandidat mirip saat disimpan.';submit.disabled=false;} }
   function saveNewOutlet(name,target,allowMatch) { var submit=el('hr-new-submit');if(submit)submit.disabled=true;request('HR_WATCHLIST_SAVE',{namaOutlet:name,targetOpening:target||'',statusMonitoring:'AKTIF',forceCreate:!!allowMatch}).then(function(){var input=el('hr-new-name'),date=el('hr-new-target');if(input)input.value='';if(date)date.value='';toast('Cabang baru berhasil didaftarkan.','success');return load();}).then(function(){checkNewName();renderManageList();}).catch(function(error){if(error&&error.data&&error.data.code==='DUPLICATE_MATCH')showCandidates(error.data.candidates);else toast(error&&error.message||'Gagal mendaftarkan outlet.','danger');}).finally(function(){if(submit)submit.disabled=false;}); }
   function handleToggle(box) { var key=box.getAttribute('data-outlet-key'),entry=state.universe.find(function(item){return (text(item.Nama_Normalized)||normalizeName(item.Nama_Outlet||item.Nama_Outlet_Resmi))===key;});if(!entry)return;var name=text(entry.Nama_Outlet||entry.Nama_Outlet_Resmi),active=box.checked;box.disabled=true;var op=active?request('HR_WATCHLIST_SAVE',{namaOutlet:name,targetOpening:entry.Target_Opening||'',statusMonitoring:'AKTIF',forceCreate:true}):request('HR_WATCHLIST_TOGGLE',{idWatchlist:entry.ID_Watchlist||'',namaOutlet:name,statusMonitoring:'NONAKTIF'});op.then(load).then(renderManageList).catch(function(err){box.checked=!active;if(err&&err.data&&err.data.code==='DUPLICATE_MATCH')showCandidates(err.data.candidates);else toast(err&&err.message||'Gagal mengubah watchlist.','danger');}).finally(function(){box.disabled=false;}); }
+  function debounce(fn, wait) {
+    var timer = null;
+    var delay = wait === undefined ? 250 : (Number(wait) || 0);
+    return function () {
+      var context = this;
+      var args = arguments;
+      if (timer) global.clearTimeout(timer);
+      if (!delay) return fn.apply(context, args);
+      timer = global.setTimeout(function () { timer = null; fn.apply(context, args); }, delay);
+    };
+  }
   function bind() {
     var name=el('hr-filter-branch'),status=el('hr-filter-status');
-    if(name)name.addEventListener('input',function(){state.filterName=name.value;state.outletPage=1;render();});
+    if(name)name.addEventListener('input',debounce(function(){state.filterName=name.value;state.outletPage=1;render();},250));
     if(status)status.addEventListener('change',function(){state.filterStatus=status.value;state.outletPage=1;render();});
     bindPager(el('hr-outlets-pagination'),function(kind,value){if(kind==='size'){state.outletPageSize=value;state.outletPage=1;}else state.outletPage=value;render();});
     bindPager(el('hr-modal-pagination'),function(kind,value){if(kind==='size'){state.modalPageSize=value;state.modalPage=1;}else state.modalPage=value;renderManageList();});
@@ -134,7 +145,7 @@
     var modal=el('hr-manage-modal'),open=el('hr-manage-open');
     if(open)open.addEventListener('click',function(){modal.hidden=false;document.body.classList.add('hr-modal-open');state.modalPage=1;renderManageList();});
     document.querySelectorAll('[data-hr-manage-close]').forEach(function(node){node.addEventListener('click',function(){modal.hidden=true;document.body.classList.remove('hr-modal-open');});});
-    var search=el('hr-outlet-search');if(search)search.addEventListener('input',function(){state.search=search.value;state.modalPage=1;renderManageList();});
+    var search=el('hr-outlet-search');if(search)search.addEventListener('input',debounce(function(){state.search=search.value;state.modalPage=1;renderManageList();},250));
     var list=el('hr-outlet-list');if(list)list.addEventListener('change',function(event){var box=event.target.closest('[data-outlet-key]');if(box)handleToggle(box);});
     var newName=el('hr-new-name'),form=el('hr-new-form'),matches=el('hr-match-result');
     if(newName)newName.addEventListener('input',checkNewName);

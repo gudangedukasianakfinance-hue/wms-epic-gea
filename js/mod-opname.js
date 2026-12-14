@@ -766,7 +766,7 @@
         jenis.addEventListener('change',syncType);syncType();
         modal.querySelectorAll('[name="opname-scope"]').forEach(function(radio){radio.addEventListener('change',function(){picker.hidden=radio.value!=='SELECTED'||!radio.checked;});});
         selectAll.addEventListener('click',function(){modal.querySelector('[name="opname-scope"][value="SELECTED"]').checked=true;picker.hidden=false;state.stocks.forEach(function(item){selected[String(item.Kode_SKU||'')]=true;});draw();});
-        search.addEventListener('input',function(){draw(true);});
+        search.addEventListener('input', ui.debounce(function(){draw(true);}, 250));
         list.addEventListener('change',function(event){var box=event.target.closest('[data-sku]');if(!box)return;var sku=box.getAttribute('data-sku');if(box.checked)selected[sku]=true;else delete selected[sku];draw();});
         loadStockOptions().then(function(){draw(true);}).catch(function(error){list.textContent=error.message||'Daftar stok gagal dimuat.';});
         var createForm = modal.querySelector('#opname-create-form');

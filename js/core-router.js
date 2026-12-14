@@ -500,7 +500,47 @@
   var masterLastAttempt = 0;
   var dirtyModules = {};
 
-  WMS.touch = function (key) { dirtyModules[String(key || '')] = true; };
+  /* ------------------------------------------------------------------------
+   * Cache tab ringan (in-memory, TTL 20 detik per entitas + modul)
+   *
+   * Tujuan: perpindahan cepat antar-tab tidak memicu pemuatan ulang penuh bila
+   * tidak ada perubahan data. Setiap WMS.touch() (dipanggil setelah simpan/
+   * ubah Inbound/Outbound/Transfer/Opname/Procurement/HPP) mengosongkan cache.
+   * ---------------------------------------------------------------------- */
+
+  var tabCache = {};
+  var TAB_CACHE_TTL_MS = 20000;
+
+  function tabCacheKey(id) {
+    var entity = String(WMS.warehouseCode || state.warehouse || 'ALL').toUpperCase();
+    return entity + '|' + String(id || '');
+  }
+
+  WMS.cache = {
+    TTL_MS: TAB_CACHE_TTL_MS,
+    key: tabCacheKey,
+    get: function (key) {
+      var entry = tabCache[String(key || '')];
+      if (!entry) return null;
+      if ((Date.now() - entry.savedAt) > TAB_CACHE_TTL_MS) {
+        delete tabCache[String(key || '')];
+        return null;
+      }
+      return entry.value;
+    },
+    set: function (key, value) {
+      tabCache[String(key || '')] = { savedAt: Date.now(), value: value };
+      return value;
+    },
+    isFresh: function (key) { return WMS.cache.get(key) !== null; },
+    invalidate: function (key) { delete tabCache[String(key || '')]; },
+    clear: function () { tabCache = {}; }
+  };
+
+  WMS.touch = function (key) {
+    dirtyModules[String(key || '')] = true;
+    WMS.cache.clear();
+  };
   WMS.consumeDirty = function (key) { key = String(key || ''); var dirty = !!dirtyModules[key]; delete dirtyModules[key]; return dirty; };
 
   function readMasterCache() {
@@ -1491,17 +1531,30 @@
     if (!def.mounted) {
       def.mounted = true;
       def.element = panel;
-      return mountModule(def);
+      return mountModule(def).then(function (result) {
+        if (def.mounted) WMS.cache.set(tabCacheKey(id), true);
+        return result;
+      });
     }
 
     if (typeof def.refresh === 'function') {
-      if ((id === 'inventory' || id === 'inbound') && WMS.consumeDirty(id)) {
-        return Promise.resolve(def.refresh({ silent: true }));
+      var cacheKey = tabCacheKey(id);
+      var dirty = WMS.consumeDirty(id);
+
+      // Perpindahan cepat antar-tab tanpa perubahan data: pertahankan tampilan
+      // dan data yang sudah dimuat, jangan panggil API lagi.
+      if (!dirty && WMS.cache.isFresh(cacheKey)) {
+        return Promise.resolve();
       }
+
       // Modul sudah pernah dimount: jangan kosongkan tabel dengan skeleton.
       // Data lama tetap tampil, pembaruan berjalan di latar belakang.
       return Promise.resolve()
         .then(function () { return def.refresh({ silent: true }); })
+        .then(function (result) {
+          WMS.cache.set(cacheKey, true);
+          return result;
+        })
         .catch(function (error) {
           if (WMS.api.isAuthError(error)) return;
           ui.toast((error && error.message) || 'Gagal memuat ulang data.', 'danger');
@@ -1515,10 +1568,15 @@
     if (state.activeModule === 'inventory' || state.activeModule === 'inbound') WMS.consumeDirty(state.activeModule);
     var def = state.modules[state.activeModule];
     if (def && typeof def.refresh === 'function') {
-      return Promise.resolve(def.refresh({ silent: true })).catch(function (error) {
-        if (WMS.api.isAuthError(error)) return;
-        ui.toast((error && error.message) || 'Gagal memuat ulang data.', 'danger');
-      });
+      return Promise.resolve(def.refresh({ silent: true }))
+        .then(function (result) {
+          WMS.cache.set(tabCacheKey(state.activeModule), true);
+          return result;
+        })
+        .catch(function (error) {
+          if (WMS.api.isAuthError(error)) return;
+          ui.toast((error && error.message) || 'Gagal memuat ulang data.', 'danger');
+        });
     }
     return Promise.resolve();
   }

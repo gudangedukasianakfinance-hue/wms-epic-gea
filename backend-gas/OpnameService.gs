@@ -1062,6 +1062,7 @@ function createOpnameOrder(ctx) {
         });
       });
       opnameRecords.sheet.getRange(opnameRecords.sheet.getLastRow() + 1, 1, values.length, opnameRecords.headers.length).setValues(values);
+      invalidateSheetRecordsCache_(opnameRecords);
     }
 
     syncRekapSoMaster_(warehouse, null);
@@ -1414,6 +1415,7 @@ function refreshOpnameStokSistem(ctx) {
 
     let refreshedCount = 0;
     let skippedCount = 0;
+    const updates = {};
 
     opnameRecords.rows.forEach(function (row) {
       const status = normalizeText_(row.record.Status_SO).toUpperCase();
@@ -1431,10 +1433,14 @@ function refreshOpnameStokSistem(ctx) {
 
       if (fisikRaw !== '') fields.Selisih = toNumber_(fisikRaw) - sistem;
 
-      updateRecordFields_(opnameRecords, row.rowNumber, fields);
+      updates[row.rowNumber] = fields;
       Object.keys(fields).forEach(function (header) { row.record[header] = fields[header]; });
       refreshedCount++;
     });
+
+    if (Object.keys(updates).length) {
+      batchUpdateRecordFields_(opnameRecords, updates);
+    }
 
     return { warehouse: warehouse, refreshedCount: refreshedCount, skippedCount: skippedCount };
   } finally {
@@ -1462,6 +1468,7 @@ function syncRekapSoMaster_(workspaceKey, sessionSummary) {
   if (sheet.getLastRow() < 1 || sheet.getLastColumn() < 1) {
     sheet.getRange(1, 1, 1, REKAP_SO_MASTER_HEADERS_.length).setValues([REKAP_SO_MASTER_HEADERS_]);
     sheet.setFrozenRows(1);
+    invalidateSheetRecordsCache_(sheet);
   } else {
     // Self-heal: tab rekap versi lama bisa belum memiliki seluruh kolom
     // kanonik. Header yang hilang ditambahkan di kolom berikutnya tanpa
@@ -1478,6 +1485,7 @@ function syncRekapSoMaster_(workspaceKey, sessionSummary) {
       sheet.getRange(1, width).setValue(header);
       headers.push(header);
     });
+    invalidateSheetRecordsCache_(sheet);
   }
   const records = readSheetRecords_(master, CONFIG.TABS.REKAP_SO_MASTER);
   REKAP_SO_MASTER_HEADERS_.forEach(function (header) {
@@ -1829,6 +1837,8 @@ function restoreSheetRows_(sheet, snapshot) {
       .getRange(1, 1, snapshot.values.length, snapshot.values[0].length)
       .setValues(snapshot.values);
   }
+
+  invalidateSheetRecordsCache_(sheet);
 }
 
 /**

@@ -123,6 +123,8 @@ function ensureHppSheet_(spreadsheet, sheetName, headers) {
     if (typeof sheet.setFrozenRows === 'function') {
       try { sheet.setFrozenRows(1); } catch (error) {}
     }
+
+    invalidateSheetRecordsCache_(sheet);
   }
 
   return sheet;
@@ -635,6 +637,18 @@ function createInboundLayer_(options) {
     Updated_At: now
   };
 
+  // Mode defer: record ditampung dulu agar pemanggil bisa menulis seluruh layer
+  // baru dalam satu appendRecordsBatch_ (initOpeningHpp_). Record tetap masuk
+  // records.rows supaya generateSequenceId_ dan dedup Layer_Key akurat, lalu
+  // placeholder-nya dibuang sebelum batch write.
+  if (data.deferWrite && Array.isArray(data.pendingRecords)) {
+    data.pendingRecords.push(record);
+    if (records.rows) {
+      records.rows.push({ rowNumber: 0, record: record, pendingWrite: true });
+    }
+    return { created: true, existed: false, layer: record };
+  }
+
   appendRecordToRecords_(records, record);
 
   // Pertahankan cache records dalam satu request agar ID berikutnya unik.
@@ -936,6 +950,8 @@ function refreshMasterHpp_(entitas, kodeSkuFilter, updatedBy) {
   const skuList = Object.keys(keys).filter(function (sku) {
     return !filter || sku === filter;
   }).sort();
+  const updatesByRow = {};
+  const newItems = [];
 
   skuList.forEach(function (sku) {
     const existing = existingByKey[sku] || null;
@@ -950,14 +966,22 @@ function refreshMasterHpp_(entitas, kodeSkuFilter, updatedBy) {
         if (header === 'Entitas' || header === 'Kode_SKU') return;
         fields[header] = item[header];
       });
-      updateRecordFields_(masterRecords, existing.rowNumber, fields);
+      updatesByRow[existing.rowNumber] = fields;
       updated++;
       return;
     }
 
-    appendRecordToRecords_(masterRecords, item);
+    newItems.push(item);
     inserted++;
   });
+
+  // Satu setValues untuk seluruh baris lama, satu setValues untuk baris baru.
+  if (Object.keys(updatesByRow).length) {
+    batchUpdateRecordFields_(masterRecords, updatesByRow);
+  }
+  if (newItems.length) {
+    appendRecordsBatch_(masterRecords, newItems);
+  }
 
   return { entitas: entity, updated: updated, inserted: inserted, total: updated + inserted };
 }
@@ -1278,6 +1302,8 @@ function initOpeningHpp_(ctx) {
     let skipped = 0;
     let updatedZeroLayers = 0;
     const items = [];
+    const pendingLayers = [];
+    const zeroLayerUpdates = {};
 
     (stockRecords.rows || []).forEach(function (row) {
       const record = row.record || {};
@@ -1318,7 +1344,9 @@ function initOpeningHpp_(ctx) {
           statusStok: entry.status,
           qtyMasuk: entry.qty,
           hargaHpp: price,
-          records: layerRecords
+          records: layerRecords,
+          deferWrite: true,
+          pendingRecords: pendingLayers
         });
 
         // Jika layer OPENING sudah ada tapi masih 0 dan sekarang ada harga otomatis, update.
@@ -1326,11 +1354,11 @@ function initOpeningHpp_(ctx) {
           const existingHarga = roundHpp_(result.layer.Harga_HPP);
           if (!(existingHarga > 0)) {
             const qtySisa = Math.max(0, toNumber_(result.layer.Qty_Sisa));
-            updateRecordFields_(layerRecords, result.layer.rowNumber, {
+            zeroLayerUpdates[result.layer.rowNumber] = {
               Harga_HPP: roundHpp_(price),
               Nilai_Sisa: roundHpp_(qtySisa * price),
               Updated_At: currentTimestamp_()
-            });
+            };
             // keep in-memory record consistent for subsequent lookups
             result.layer.Harga_HPP = roundHpp_(price);
             result.layer.Nilai_Sisa = roundHpp_(qtySisa * price);
@@ -1352,6 +1380,18 @@ function initOpeningHpp_(ctx) {
         });
       });
     });
+
+    // Tulis seluruh layer baru dalam satu batch, dan update layer lama sekali.
+    if (Object.keys(zeroLayerUpdates).length) {
+      batchUpdateRecordFields_(layerRecords, zeroLayerUpdates);
+    }
+    if (pendingLayers.length) {
+      // Buang placeholder pending (rowNumber 0) agar tidak dobel saat batch append.
+      layerRecords.rows = (layerRecords.rows || []).filter(function (entry) {
+        return !entry || !entry.pendingWrite;
+      });
+      appendRecordsBatch_(layerRecords, pendingLayers);
+    }
 
     const refreshed = refreshMasterHpp_(entitas, null, actor);
 

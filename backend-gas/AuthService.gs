@@ -439,6 +439,7 @@ function updateLastLogin_(userSheet, rowNumber, when) {
   const cell = userSheet.sheet.getRange(rowNumber, columnIndex + 1);
   cell.setNumberFormat('yyyy-mm-dd hh:mm:ss');
   cell.setValue(formatDateTime_(when));
+  invalidateSheetRecordsCache_(userSheet);
 }
 
 const AuthService = {

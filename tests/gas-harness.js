@@ -467,11 +467,34 @@ function buildHarness(options) {
 
   files.filter(function (file) { return file !== 'Config.gs'; }).forEach(load);
 
+  function resetRequestCache() {
+    try {
+      vm.runInContext('if (typeof resetRequestCaches_ === "function") resetRequestCaches_();', context);
+    } catch (ignored) {}
+  }
+
   return {
     context: context,
     config: config,
     registry: registry,
-    run: function (expression) { return vm.runInContext(expression, context); },
+    // Setiap pemanggilan fungsi yang diambil dari run() disimulasikan sebagai
+    // satu request GAS baru: konteks global memang dibuat ulang oleh Apps
+    // Script, sehingga cache per-request juga harus kosong di awal request.
+    reset: resetRequestCache,
+    run: function (expression) {
+      resetRequestCache();
+      const value = vm.runInContext(expression, context);
+
+      if (typeof value !== 'function' || value.__harnessRequestWrapped) return value;
+
+      const wrapped = function () {
+        resetRequestCache();
+        return value.apply(this, arguments);
+      };
+      wrapped.__harnessRequestWrapped = true;
+      wrapped.__original = value;
+      return wrapped;
+    },
     spreadsheet: function (code) { return registry.spreadsheets[config.WAREHOUSES[code].sheetId]; },
     addSheet: addSheet,
     setProperty: function (key, value) { registry.properties[key] = String(value); }

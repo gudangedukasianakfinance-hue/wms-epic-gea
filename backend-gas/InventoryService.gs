@@ -585,12 +585,15 @@ function clearSheetDataRows_(sheet) {
 
   if (typeof range.clearContent === 'function') {
     range.clearContent();
+    invalidateSheetRecordsCache_(sheet);
     return;
   }
 
   for (let rowNumber = lastRow; rowNumber >= 2; rowNumber--) {
     sheet.deleteRow(rowNumber);
   }
+
+  invalidateSheetRecordsCache_(sheet);
 }
 
 /**
@@ -993,6 +996,7 @@ function rebuildInventoryForWarehouse_(warehouse) {
     kartuRecords.sheet
       .getRange(2, 1, kartuRows.length, kartuRecords.headers.length)
       .setValues(kartuRows);
+    invalidateSheetRecordsCache_(kartuRecords);
   }
 
   summary.totalBarisKartuStok = totalBaris;
@@ -1072,6 +1076,7 @@ function rebuildInventoryForWarehouse_(warehouse) {
     stockRecords.sheet
       .getRange(2, 1, stockValues.length, stockHeaderCount)
       .setValues(stockValues);
+    invalidateSheetRecordsCache_(stockRecords);
   }
 
   summary.jumlahSku = Object.keys(allSkus).length;
@@ -1133,6 +1138,8 @@ const KARTU_STOK_ALL_MAX_ROWS = 300;
  * @return {Object<string,{Nama_Barang:string,Kategori:string,Satuan:string}>}
  */
 function buildMasterBarangMap_() {
+  if (REQUEST_CACHE_.masterBarangMap) return REQUEST_CACHE_.masterBarangMap;
+
   var map = {};
   try {
     var rows = (typeof getMasterData === 'function') ? getMasterData() : [];
@@ -1148,6 +1155,7 @@ function buildMasterBarangMap_() {
   } catch (error) {
     map = {};
   }
+  REQUEST_CACHE_.masterBarangMap = map;
   return map;
 }
 
