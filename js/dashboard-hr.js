@@ -10,15 +10,9 @@
   function readSession() { try { var value=JSON.parse(global.sessionStorage.getItem('wms.session.v1')||'null');return value&&value.token&&value.user?value:null; } catch (e) { return null; } }
   function roleOfSession(session) { return text(session && session.user && session.user.role).toUpperCase(); }
   function isMonitoringViewerRole(role) { var r = String(role||'').toUpperCase(); if (r==='SPV') r='SUPERVISOR'; return r === 'SUPERVISOR' || r === 'HOD'; }
-  function operationalPageForSession(session) { var code = text(session && (session.warehouse || session.user && session.user.aksesGudang)).toUpperCase(); return code === 'GEA' ? 'pt-gea.html' : 'cv-epic.html'; }
-  function ensureMonitoringAccess() {
+  function canMutateHr() {
     var session = readSession();
-    var role = roleOfSession(session);
-    if (!session || !session.token || !session.user || !isMonitoringViewerRole(role)) {
-      try { global.location.replace(operationalPageForSession(session)); } catch (e) {}
-      return false;
-    }
-    return true;
+    return !!(session && session.token && session.user && isMonitoringViewerRole(roleOfSession(session)));
   }
   function updatedBy() { var session=readSession(),user=session&&session.user;return text(user&&(user.namaLengkap||user.username))||'HR Public'; }
   function request(action, params) { var payload=Object.assign({},params||{});if(action==='HR_WATCHLIST_SAVE'||action==='HR_WATCHLIST_TOGGLE'){var session=readSession();if(session)payload.token=session.token;payload.updated_by=updatedBy();payload.dibuatOleh=updatedBy();}return api.request(action,payload,{skipAuth:true}); }
@@ -90,7 +84,7 @@
     var meta=paginate(rows,state.outletPage,state.outletPageSize);
     state.outletPage=meta.page;state.outletPageSize=meta.pageSize;
     var offset=(meta.page-1)*meta.pageSize;
-    body.innerHTML=meta.items.map(function(b,localIndex){var index=offset+localIndex,complete=b.statusCode==='SUDAH_DIKIRIM',pct=complete?100:0,label=complete?'100% - SUDAH DIKIRIM':'0% - MENUNGGU KIRIM',target=b.target_opening||b.Target_Opening,dispatch=complete?(b.tanggal_kirim||b.Tanggal_Dispatch):'',targetEditor='<button type="button" class="hr-go-action" data-go-edit="'+index+'">'+(target?'✏️ Edit':'+ Set Tanggal')+'</button>';return '<tr><td class="hr-branch-number">'+(index+1)+'</td><td><strong class="hr-branch-name">'+escapeHtml(b.Nama_Outlet_Resmi)+'</strong></td><td><div class="hr-go-cell"><span>'+escapeHtml(formatDate(target))+'</span>'+targetEditor+'</div></td><td>'+escapeHtml(formatDate(dispatch))+'</td><td><div class="hr-table-progress" role="progressbar" aria-label="Progress pengiriman '+escapeHtml(b.Nama_Outlet_Resmi)+'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+pct+'"><span style="width:'+pct+'%"></span></div><strong class="hr-table-progress__value">'+pct+'%</strong></td><td><span class="hr-status-badge '+(complete?'is-complete':'is-waiting')+'">'+label+'</span></td></tr>';}).join('');
+    body.innerHTML=meta.items.map(function(b,localIndex){var index=offset+localIndex,complete=b.statusCode==='SUDAH_DIKIRIM',pct=complete?100:0,label=complete?'100% - SUDAH DIKIRIM':'0% - MENUNGGU KIRIM',target=b.target_opening||b.Target_Opening,dispatch=complete?(b.tanggal_kirim||b.Tanggal_Dispatch):'',targetCell=canMutateHr()?'<button type="button" class="hr-go-action" data-go-edit="'+index+'">'+(target?'✏️ Edit':'+ Set Tanggal')+'</button>':'-';return '<tr><td class="hr-branch-number">'+(index+1)+'</td><td><strong class="hr-branch-name">'+escapeHtml(b.Nama_Outlet_Resmi)+'</strong></td><td><div class="hr-go-cell"><span>'+escapeHtml(formatDate(target))+'</span>'+targetCell+'</div></td><td>'+escapeHtml(formatDate(dispatch))+'</td><td><div class="hr-table-progress" role="progressbar" aria-label="Progress pengiriman '+escapeHtml(b.Nama_Outlet_Resmi)+'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+pct+'"><span style="width:'+pct+'%"></span></div><strong class="hr-table-progress__value">'+pct+'%</strong></td><td><span class="hr-status-badge '+(complete?'is-complete':'is-waiting')+'">'+label+'</span></td></tr>';}).join('');
     renderPagination(el('hr-outlets-pagination'),meta);
     if(body.querySelectorAll)body.querySelectorAll('[data-go-edit]').forEach(function(button){button.addEventListener('click',function(){var branch=rows[Number(button.getAttribute('data-go-edit'))];if(branch)openTargetEditor(button,branch);});});
     var modal=el('hr-manage-modal'); if(modal&&!modal.hidden)renderManageList();
@@ -143,7 +137,7 @@
     bindPager(el('hr-modal-pagination'),function(kind,value){if(kind==='size'){state.modalPageSize=value;state.modalPage=1;}else state.modalPage=value;renderManageList();});
     document.querySelectorAll('[data-hr-reload]').forEach(function(button){button.addEventListener('click',function(){load().catch(function(){});});});
     var modal=el('hr-manage-modal'),open=el('hr-manage-open');
-    if(open)open.addEventListener('click',function(){modal.hidden=false;document.body.classList.add('hr-modal-open');state.modalPage=1;renderManageList();});
+    if(open){open.addEventListener('click',function(){if(!canMutateHr())return;modal.hidden=false;document.body.classList.add('hr-modal-open');state.modalPage=1;renderManageList();});if(!canMutateHr())open.hidden=true;}
     document.querySelectorAll('[data-hr-manage-close]').forEach(function(node){node.addEventListener('click',function(){modal.hidden=true;document.body.classList.remove('hr-modal-open');});});
     var search=el('hr-outlet-search');if(search)search.addEventListener('input',debounce(function(){state.search=search.value;state.modalPage=1;renderManageList();},250));
     var list=el('hr-outlet-list');if(list)list.addEventListener('change',function(event){var box=event.target.closest('[data-outlet-key]');if(box)handleToggle(box);});
@@ -159,7 +153,7 @@
       else back.hidden=true;
     }
   }
-  function init(){if(!ensureMonitoringAccess())return;bind();load().catch(function(){});}
+  function init(){bind();load().catch(function(){});}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init);else init();
   WMS.hrDashboard={load:load};
 })(window);
