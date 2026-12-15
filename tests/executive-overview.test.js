@@ -50,7 +50,8 @@ const MASTER_OUTLET_HEADERS = ['ID_Outlet', 'Nama_Outlet', 'Wilayah_Kota', 'Lead
 function seedWarehouse(harness, code) {
   const spreadsheet = harness.spreadsheet(code);
 
-  // Pengajuan_Order: campuran selesai / on-progress / bulan lalu.
+  // Pengajuan_Order: sengaja di-seed agar terbukti diabaikan; sumber
+  // Penyelesaians PO kini adalah Outbound_Log (No. DO unik).
   addSheet(spreadsheet, 'Pengajuan_Order', [
     PENGAJUAN_ORDER_HEADERS,
     ['PR-1', 'NO-2026-001', 'DENGAN_KESEPAKATAN', '2026-12-01', 'Perihal A', '', '', '', '', 'SKU-1', 'Barang A', '2', '10000', '20000', '50', '21', 'APPROVED', 'pic', ''],
@@ -60,13 +61,20 @@ function seedWarehouse(harness, code) {
     ['PR-5', 'NO-2026-005', 'DENGAN_KESEPAKATAN', '2026-12-12', 'Perihal E', '', '', '', '', 'SKU-5', 'Barang E', '2', '8000', '16000', '50', '21', 'CANCELLED', 'pic', '']
   ]);
 
-  // Outbound_Log: tepat waktu / delay / picked-menunggu / bulan lalu.
+  // Outbound_Log: sumber Penyelesaians PO (No. DO unik) dan Performa Kirim
+  // & Delay. DO-001 punya 2 baris item/SKU (SKU-1, SKU-2) sehingga harus
+  // dihitung sebagai 1 No. DO unik.
   addSheet(spreadsheet, 'Outbound_Log', [
     OUTBOUND_LOG_HEADERS,
-    ['DO-1', '2026-12-01', 'DO-001', 'Outlet A', 'SKU-1', 'Barang A', '2', '2026-12-05', '2026-12-05', 'ON_TIME', 'DELIVERED', ''],
-    ['DO-2', '2026-12-02', 'DO-002', 'Outlet B', 'SKU-2', 'Barang B', '1', '2026-12-06', '2026-12-10', 'DELAY', 'DELIVERED', ''],
-    ['DO-3', '2026-12-03', 'DO-003', 'Outlet C', 'SKU-3', 'Barang C', '3', '2026-12-07', '', '', 'PICKED', ''],
-    ['DO-4', '2026-11-25', 'DO-004', 'Outlet D', 'SKU-4', 'Barang D', '1', '2026-11-28', '2026-11-28', 'ON_TIME', 'DELIVERED', ''] // bulan lalu
+    ['OUT-1', '2026-12-01', 'DO-001', 'Outlet A', 'SKU-1', 'Barang A', '2', '', '', '', 'PICKED', ''],
+    ['OUT-2', '2026-12-01', 'DO-001', 'Outlet A', 'SKU-2', 'Barang B', '1', '', '2026-12-03', 'ON_TIME', 'DELIVERED', ''],
+    ['OUT-3', '2026-12-02', 'DO-002', 'Outlet B', 'SKU-3', 'Barang C', '1', '2026-12-01', '', '', 'PICKED', ''],
+    ['OUT-4', '2026-12-03', 'DO-003', 'Outlet C', 'SKU-4', 'Barang D', '1', '', '2026-12-10', 'DELAY', 'DISPATCHED', ''],
+    ['OUT-5', '2026-11-20', 'DO-004', 'Outlet D', 'SKU-5', 'Barang E', '1', '', '2026-11-21', 'ON_TIME', 'DELIVERED', ''],
+    ['OUT-6', '2026-01-15', 'DO-005', 'Outlet A', 'SKU-6', 'Barang F', '1', '', '2026-01-16', 'ON_TIME', 'DELIVERED', ''],
+    ['OUT-7', '2026-02-10', 'DO-006', 'Outlet B', 'SKU-7', 'Barang G', '1', '', '', '', 'PACKING', ''],
+    ['OUT-8', '2026-12-05', 'DO-007', 'Outlet A', 'SKU-8', 'Barang H', '1', '', '2026-12-06', 'ON_TIME', 'TERKIRIM', ''],
+    ['OUT-9', '2026-12-20', 'DO-008', 'Outlet B', 'SKU-9', 'Barang I', '1', '2026-12-01', '', '', 'DRAFT', '']
   ]);
 }
 
@@ -147,15 +155,29 @@ test('backend: WAREHOUSE_EXECUTIVE_OVERVIEW is public and returns PO + outbound 
     assert.ok(ob.lateDos.length <= 5, 'maksimal 5 daftar DO delay');
   });
 
-  // Asumsi data yang di-seed: EPIC & GEA sama, masing-masing 4 PO pada Desember
-  // (NO-2026-001..005 kurang NO-2026-004 yang November = 4, namun CANCELLED tetap
-  // dihitung totalPo). totalPo = 4, done (RECEIVED) = 1, onProgress (APPROVED+DRAFT) = 2.
+  // Asumsi data yang di-seed (sumber: Outbound_Log, No. DO unik).
+  // Pada periode 2026-12 ada 5 No. DO unik (DO-001 tercatat 2x item/SKU
+  // tetapi dihitung 1): DO-001 (DELIVERED), DO-002 (PICKED),
+  // DO-003 (DISPATCHED), DO-007 (TERKIRIM) = 3 done; DO-002 dan DO-008
+  // (DRAFT) = 2 onProgress. totalPo = 5, done = 3, onProgress = 2,
+  // completionRate = 60. Data Pengajuan_Order sengaja diabaikan.
   const epic = byWarehouse.EPIC;
-  assert.equal(epic.po.totalPo, 4, 'EPIC totalPo harus 4');
-  assert.equal(epic.po.done, 1, 'EPIC done harus 1');
+  assert.equal(epic.po.totalPo, 5, 'EPIC totalPo harus 5 (No. DO unik, bukan baris SKU)');
+  assert.equal(epic.po.done, 3, 'EPIC done harus 3');
   assert.equal(epic.po.onProgress, 2, 'EPIC onProgress harus 2');
+  assert.equal(epic.po.completionRate, 60, 'EPIC completionRate harus 60');
+  assert.deepEqual(epic.po.monthly, [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 5],
+    'EPIC monthly harus tren Jan-Des (Jan=1, Feb=1, Nov=1, Des=5)');
 
-  assert.equal(epic.outbound.totalDo, 3, 'EPIC totalDo harus 3 (DO-004 November diabaikan)');
+  // Outbound: totalDo = 5 No. DO unik pada Desember; onTime = 4
+  // (DO-001, DO-002, DO-007, DO-008), delay = 1 (DO-003, 6 hari).
+  assert.equal(epic.outbound.totalDo, 5, 'EPIC totalDo harus 5 (No. DO unik pada Desember)');
+  assert.equal(epic.outbound.onTime, 4, 'EPIC onTime harus 4');
+  assert.equal(epic.outbound.delay, 1, 'EPIC delay harus 1');
+  assert.equal(epic.outbound.onTimeRate, 80, 'EPIC onTimeRate harus 80');
+  assert.equal(epic.outbound.lateDos.length, 1, 'EPIC lateDos harus 1');
+  assert.equal(epic.outbound.lateDos[0].noDo, 'DO-003', 'lateDos[0].noDo harus DO-003');
+  assert.equal(epic.outbound.lateDos[0].delayDays, 6, 'lateDos[0].delayDays harus 6');
 });
 
 test('backend: WAREHOUSE_EXECUTIVE_OVERVIEW gagal 401 untuk route tulis publik lainnya tetap terlindungi (tidak ada mutasi publik baru)', function () {
