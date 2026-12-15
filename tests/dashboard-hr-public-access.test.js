@@ -310,11 +310,20 @@ test('backend: registrasi route HR publik dibatasi hanya HR_CABANG_DASHBOARD, HR
     assert.equal(defs[action].requireWarehouse, false, action + ' harus requireWarehouse: false');
   });
 
+  // WAREHOUSE_EXECUTIVE_OVERVIEW adalah endpoint baca publik tunggal yang
+  // ditambahkan untuk halaman Warehouse Overview. Tidak ada route tulis/mutasi
+  // publik baru selain LOGIN bawaan dan tiga route HR di atas.
+  const execDef = defs.WAREHOUSE_EXECUTIVE_OVERVIEW;
+  assert.ok(execDef, 'WAREHOUSE_EXECUTIVE_OVERVIEW harus terdaftar');
+  assert.equal(execDef.isPublic, true, 'WAREHOUSE_EXECUTIVE_OVERVIEW harus isPublic: true');
+  assert.equal(execDef.requiredRole, null, 'WAREHOUSE_EXECUTIVE_OVERVIEW harus requiredRole: null');
+  assert.equal(execDef.requireWarehouse, false, 'WAREHOUSE_EXECUTIVE_OVERVIEW harus requireWarehouse: false');
+
   const publicActions = Object.keys(defs).filter(function (action) { return defs[action].isPublic === true; }).sort();
   assert.deepEqual(
     publicActions,
-    ['HR_CABANG_DASHBOARD', 'HR_WATCHLIST_SAVE', 'HR_WATCHLIST_TOGGLE', 'LOGIN'],
-    'tidak ada route publik baru di luar HR dan LOGIN bawaan'
+    ['HR_CABANG_DASHBOARD', 'HR_WATCHLIST_SAVE', 'HR_WATCHLIST_TOGGLE', 'LOGIN', 'WAREHOUSE_EXECUTIVE_OVERVIEW'],
+    'tidak ada route publik baru di luar HR, LOGIN, dan WAREHOUSE_EXECUTIVE_OVERVIEW'
   );
 });
 

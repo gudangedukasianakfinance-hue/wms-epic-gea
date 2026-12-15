@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <meta name="description" href="WAREHOUSE OVERVIEW — real-time ringkasan PO & pengiriman lintas CV. EPIC dan PT. GEA untuk slide presentasi dan layar manajemen.">
+  <meta name="theme-color" content="#FFFFFF">
+  <link rel="icon" type="image/png" href="assets/favicon-anemone.png?v=20261205-final">
+  <title>WAREHOUSE OVERVIEW — CV. EPIC & PT. GEA</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/base.css?v=20261205-final">
+  <script>
+    /* Cache-buster konsisten dengan seluruh halaman WMS. */
+    window.WMS_CACHE_BUSTER = '?v=20261205-final';
+  </script>
+  <style>
+    /* ------------------------------------------------------------------ *
+     *  WAREHOUSE OVERVIEW — slide-ready 16:9, bersih, tajam, latar terang
+     *  Mode ?embed=1 menyembunyikan kontrol navigasi untuk pas di Canva.
+     * ------------------------------------------------------------------ */
+    :root {
+      --bg: #ffffff;
+      --bg-soft: #f8fafc;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --line: #e2e8f0;
+      --accent-epic: #ea580c;
+      --accent-gea: #065f46;
+      --accent-gea-blue: #1d4ed8;
+      --on-time: #059669;
+      --delay: #dc2626;
+      --shadow: 0 1px 3px 0 rgb(0 0 0 / 0.08), 0 1px 2px -1px rgb(0 0 0 / 0.04);
+      --radius: 10px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Inter', system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      font-size: 10px; /* base untuk skalasi slide */
+      overflow: hidden;
+    }
+
+    body.is-embed { overflow: hidden; }
+    body.is-embed .topbar__controls { display: none !important; }
+
+    /* Kontainer proporsional 16:9. Isi menyesuaikan via transform scale. */
+    .stage {
+      width: 100vw;
+      height: 100vh;
+      position: relative;
+      overflow: hidden;
+      background: var(--bg-soft);
+    }
+
+    .surface {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      max-width: 1280px;
+      max-height: 720px;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      display: grid;
+      grid-template-rows: auto 1fr;
+      gap: 8px;
+      padding: 12px 16px;
+      gap: 10px;
+    }
+
+    /* ------------------------------------------------------------------ *
+     *  Topbar
+     * ------------------------------------------------------------------ */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      background: rgba(255,255,255,0.7);
+      backdrop-filter: blur(6px);
+      border-bottom: 1px solid var(--line);
+      border-radius: var(--radius);
+      z-index: 10;
+    }
+
+    .topbar__title {
+      font-weight: 700;
+      font-size: 1.6rem;
+      letter-spacing: -0.2px;
+      color: var(--text);
+    }
+    .topbar__title .entity-epic { color: var(--accent-epic); }
+    .topbar__title .entity-gea { color: var(--accent-gea); }
+    .topbar__title .amp { color: var(--text-muted); font-weight: 500; }
+
+    .topbar__controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .topbar__label {
+      font-size: 1.25rem;
+      color: var(--text-muted);
+      font-weight: 500;
+      margin-right: 4px;
+    }
+
+    .select {
+      font-family: inherit;
+      font-size: 1.25rem;
+      padding: 4px 8px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: #fff;
+      color: var(--text);
+      outline: none;
+    }
+    .select:focus { border-color: var(--accent-gea-blue); }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      font-family: inherit;
+      font-size: 1.2rem;
+      font-weight: 600;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 4px 10px;
+      background: #fff;
+      color: var(--text);
+      cursor: pointer;
+      outline: none;
+      transition: transform .05s, border-color .2s, box-shadow .2s;
+    }
+    .btn:active { transform: scale(0.96); }
+    .btn--primary {
+      background: var(--accent-gea-blue);
+      color: #fff;
+      border-color: var(--accent-gea-blue);
+    }
+    .btn--primary:hover { box-shadow: 0 2px 6px -1px rgb(29 78 216 / 0.35); }
+    .btn--ghost { background: transparent; }
+    .btn--danger { color: var(--delay); border-color: var(--delay); background: #fff; }
+
+    .last-updated {
+      font-size: 1.1rem;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .last-updated .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 1rem;
+      font-weight: 600;
+      color: var(--accent-gea-blue);
+      margin-left: 6px;
+    }
+
+    /* ------------------------------------------------------------------ *
+     *  Grid dua kartu (EPIC kiri, GEA kanan)
+     * ------------------------------------------------------------------ */
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      height: 100%;
+    }
+
+    .view-po-only .card__section--delay,
+    .view-delay-only .card__section--po { display: none !important; }
+
+    .card {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      border-radius: var(--radius);
+      border: 1px solid var(--line);
+      background: #fff;
+      overflow: hidden;
+      box-shadow: var(--shadow);
+    }
+
+    .card--epic { border-left: 5px solid var(--accent-epic); }
+    .card--gea { border-left: 5px solid var(--accent-gea); }
+
+    .card__head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+      background: var(--bg-soft);
+    }
+
+    .card__head--gea { background: linear-gradient(90deg, var(--accent-gea) 0%, var(--accent-gea-blue) 100%); color: #fff; border-bottom: none; }
+    .card__head--gea .card__entity { color: #d7eaf5; }
+    .card__head--gea .card__subtitle { color: #bfe3f7; }
+
+    .card__entity {
+      font-size: 1.35rem;
+      font-weight: 700;
+      letter-spacing: -0.3px;
+    }
+    .card__entity--epic { color: var(--accent-epic); }
+    .card__entity--gea { color: var(--accent-gea-blue); }
+
+    .card__subtitle {
+      font-size: 1rem;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    .card__body {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 12px;
+      overflow: hidden;
+      height: 100%;
+      display: grid;
+      grid-template-rows: auto 1fr;
+      gap: 8px;
+    }
+
+    /* ------------------------------------------------------------------ *
+     *  PO section
+     * ------------------------------------------------------------------ */
+    .section--po { display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+    .section__label {
+      font-size: 1.1rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      padding-bottom: 2px;
+      border-bottom: 1px solid var(--line);
+      margin-bottom: 2px;
+    }
+    .section__label--epic { color: var(--accent-epic); border-bottom-color: var(--accent-epic); }
+    .section__label--gea { color: var(--accent-gea-blue); border-bottom-color: var(--accent-gea-blue); }
+
+    .scorecards {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+    }
+
+    .scorecard {
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: #fff;
+      padding: 6px 7px;
+      text-align: center;
+      box-shadow: var(--shadow);
+    }
+    .scorecard__value {
+      font-size: 1.9rem;
+      font-weight: 700;
+      color: var(--text);
+      line-height: 1.15;
+    }
+    .scorecard__value--accent { color: var(--accent-epic); }
+    .card--gea .scorecard__value--accent { color: var(--accent-gea-blue); }
+    .scorecard__label {
+      font-size: 0.95rem;
+      color: var(--text-muted);
+      font-weight: 500;
+      margin-top: 1px;
+    }
+
+    .chart-wrap {
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: #fff;
+      padding: 8px 6px;
+      min-height: 110px;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+
+    /* ------------------------------------------------------------------ *
+     *  Delay section
+     * ------------------------------------------------------------------ */
+    .section--delay { display: flex; flex-direction: column; gap: 7px; overflow: hidden; }
+
+    .otd-wrap {
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: #fff;
+      padding: 7px 9px;
+      box-shadow: var(--shadow);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .otd-ring {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 4px solid #e2e8f0;
+      position: relative;
+    }
+    .otd-ring__value {
+      position: absolute;
+      font-size: 1.1rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .otd-ring--on-time { border-color: var(--on-time); }
+    .otd-ring--on-time .otd-ring__value { color: var(--on-time); }
+
+    .otd-text { font-size: 1.15rem; font-weight: 600; color: var(--text); }
+    .otd-text .num { font-variant-numeric: tabular-nums; }
+    .otd-text .label { font-size: 0.95rem; font-weight: 500; color: var(--text-muted); }
+    .otd-text .num--delay { color: var(--delay); }
+
+    .otd-bar {
+      flex: 1;
+      height: 8px;
+      background: #e2e8f0;
+      border-radius: 4px;
+      overflow: hidden;
+      margin: 0 6px;
+    }
+    .otd-bar__fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--on-time), var(--on-time));
+      border-radius: 4px;
+    }
+    .otd-bar__fill--delay { background: linear-gradient(90deg, var(--delay), var(--delay)); }
+
+    .delay-count {
+      font-size: 1.15rem;
+      font-weight: 700;
+      color: var(--delay);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .late-list {
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: #fff;
+      max-height: 128px;
+      overflow: auto;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+    }
+    .late-list__head {
+      font-size: 1rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      padding: 5px 8px;
+      border-bottom: 1px solid var(--line);
+      background: #fbfdfd;
+    }
+    .late-list__empty {
+      padding: 10px;
+      font-size: 1.1rem;
+      color: var(--text-muted);
+      text-align: center;
+    }
+
+    .late-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 5px 8px;
+      border-bottom: 1px solid var(--line);
+      font-size: 1.05rem;
+    }
+    .late-item:last-child { border-bottom: none; }
+    .late-item__no { font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+    .late-item__tujuan { flex: 1; margin: 0 8px; color: var(--text-muted); font-size: 0.98rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .late-item__delay {
+      font-weight: 700;
+      color: var(--delay);
+      font-variant-numeric: tabular-nums;
+      font-size: 1rem;
+    }
+
+    .skeleton {
+      background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
+      background-size: 200% 100%;
+      animation: shimmer 1.4s infinite;
+      border-radius: 6px;
+    }
+    @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <div class="surface">
+      <header class="topbar">
+        <div class="topbar__title">
+          WAREHOUSE OVERVIEW —
+          <span class="entity-epic">CV. EPIC</span>
+          <span class="amp">&amp;</span>
+          <span class="entity-gea">PT. GEA</span>
+        </div>
+        <div class="topbar__controls">
+          <span class="topbar__label">Periode</span>
+          <select class="select" id="sel-bulan"></select>
+          <select class="select" id="sel-tahun"></select>
+          <button class="btn btn--primary" id="btn-refresh">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M21 12a9 9 0 0 1 9 9 9.75 9.75 0 0 1 6.74-2.74L21 16"/><path d="M16 3h5v5"/></svg>
+            Refresh Live
+          </button>
+          <div class="last-updated" id="txt-updated">
+            <span>Terakhir diperbarui</span>
+            <span class="badge" id="txt-updated-at">—</span>
+          </div>
+        </div>
+      </header>
+
+      <div class="grid">
+        <!-- Kiri: CV. EPIC -->
+        <article class="card card--epic" id="card-epic">
+          <div class="card__head">
+            <div>
+              <div class="card__entity card__entity--epic">CV. EPIC</div>
+              <div class="card__subtitle">Gudang Operasional</div>
+            </div>
+            <div class="card__badge" id="badge-epic" style="font-size:1rem;font-weight:700;color:var(--accent-epic);">—</div>
+          </div>
+          <div class="card__body">
+            <div class="section--po" id="epic-po">
+              <div class="section__label section__label--epic">Penyelesaian PO</div>
+              <div class="scorecards" id="epic-scorecards">
+                <div class="scorecard"><div class="scorecard__value scorecard__value--accent" id="epic-total-po">0</div><div class="scorecard__label">Total PO</div></div>
+                <div class="scorecard"><div class="scorecard__value" id="epic-on-progress">0</div><div class="scorecard__label">On Progress</div></div>
+                <div class="scorecard"><div class="scorecard__value" id="epic-done">0</div><div class="scorecard__label">Done</div></div>
+                <div class="scorecard"><div class="scorecard__value scorecard__value--accent" id="epic-completion-rate">0%</div><div class="scorecard__label">% Selesai</div></div>
+              </div>
+              <div class="chart-wrap" id="epic-chart-wrap"><svg id="epic-chart" class="skeleton" style="width:100%;height:100%;display:block;"></svg></div>
+            </div>
+            <div class="section--delay" id="epic-delay">
+              <div class="section__label section__label--epic">Performa Kirim &amp; Delay</div>
+              <div class="otd-wrap" id="epic-otd">
+                <div class="otd-ring otd-ring--on-time"><div class="otd-ring__value" id="epic-otd-rate">0%</div></div>
+                <div class="otd-text"><span class="num" id="epic-on-time">0</span><span class="label"> tepat waktu</span> <span class="num num--delay" id="epic-delay-do">0</span><span class="label"> DO delay</span></div>
+                <div class="otd-bar"><div class="otd-bar__fill" id="epic-otd-fill" style="width:0%"></div></div>
+                <div class="delay-count" id="epic-late-count">0</div>
+              </div>
+              <div class="late-list">
+                <div class="late-list__head">DO Tertunda / Butuh Perhatian</div>
+                <div id="epic-late-list" class="late-list__body"></div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Kanan: PT. GEA -->
+        <article class="card card--gea" id="card-gea">
+          <div class="card__head card__head--gea">
+            <div>
+              <div class="card__entity card__entity--gea">PT. GEA</div>
+              <div class="card__subtitle">Gudang Operasional</div>
+            </div>
+            <div class="card__badge" id="badge-gea" style="font-size:1rem;font-weight:700;color:#d7eaf5;">—</div>
+          </div>
+          <div class="card__body">
+            <div class="section--po" id="gea-po">
+              <div class="section__label section__label--gea">Penyelesaian PO</div>
+              <div class="scorecards" id="gea-scorecards">
+                <div class="scorecard"><div class="scorecard__value scorecard__value--accent" id="gea-total-po">0</div><div class="scorecard__label">Total PO</div></div>
+                <div class="scorecard"><div class="scorecard__value" id="gea-on-progress">0</div><div class="scorecard__label">On Progress</div></div>
+                <div class="scorecard"><div class="scorecard__value" id="gea-done">0</div><div class="scorecard__label">Done</div></div>
+                <div class="scorecard"><div class="scorecard__value scorecard__value--accent" id="gea-completion-rate">0%</div><div class="scorecard__label">% Selesai</div></div>
+              </div>
+              <div class="chart-wrap" id="gea-chart-wrap"><svg id="gea-chart" class="skeleton" style="width:100%;height:100%;display:block;"></svg></div>
+            </div>
+            <div class="section--delay" id="gea-delay">
+              <div class="section__label section__label--gea">Performa Kirim &amp; Delay</div>
+              <div class="otd-wrap" id="gea-otd">
+                <div class="otd-ring otd-ring--on-time"><div class="otd-ring__value" id="gea-otd-rate">0%</div></div>
+                <div class="otd-text"><span class="num" id="gea-on-time">0</span><span class="label"> tepat waktu</span> <span class="num num--delay" id="gea-delay-do">0</span><span class="label"> DO delay</span></div>
+                <div class="otd-bar"><div class="otd-bar__fill" id="gea-otd-fill" style="width:0%"></div></div>
+                <div class="delay-count" id="gea-late-count">0</div>
+              </div>
+              <div class="late-list">
+                <div class="late-list__head">DO Tertunda / Butuh Perhatian</div>
+                <div id="gea-late-list" class="late-list__body"></div>
+              </div>
+            </div>
+          </div>
+        </article>
+      </div>
+    </div>
+  </div>
+
+  <script defer src="js/config.js?v=20261205-final"></script>
+  <script defer src="js/overview.js?v=20261205-final"></script>
+</body>
+</html>

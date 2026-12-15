@@ -833,6 +833,16 @@ registerRoute('HR_WATCHLIST_TOGGLE', {
   }
 });
 
+registerRoute('WAREHOUSE_EXECUTIVE_OVERVIEW', {
+  isPublic: true,
+  requireWarehouse: false,
+  requiredRole: null,
+  successMessage: 'Ringkasan eksekutif gudang berhasil dimuat.',
+  handler: function (context) {
+    return ExecutiveOverviewService.getWarehouseExecutiveOverview(context);
+  }
+});
+
 /* --------------------------------------------------------------------------
  * Modul 3 — Inventory
  * ------------------------------------------------------------------------ */
